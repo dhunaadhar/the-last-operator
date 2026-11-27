@@ -40,23 +40,22 @@ Automated Verification Suite (see [`TEST_REPORT.md`](./TEST_REPORT.md)):
 - **Robustness Stress Suite**: **24/24 cases passed (100%)**, 100% recovery success rate, Kill Switch verified (`0` post-halt operations)
 - **TypeScript & Build**: `npm run lint` (`tsc --noEmit`) **0 errors**, `npm run build` **clean**
 
-### 4. Operator Authorization, Kill Switch Reset Code & Dual-Method Recovery
+### 4. Operator Authorization, Kill Switch Code & Dual-Method Recovery
 - **Command Authorization Gate (`LoginPage`)**: All operational API routes and live SSE telemetry streams require a verified `Authorization: Bearer` session token (held strictly in memory; passwords hashed server-side via salted `scrypt`).
-- **Authorized Kill Switch Human Reset (`KillSwitchResetModal`)**: Clearing an engaged `EMERGENCY STOP` lock requires entering the **Kill Switch Reset Authorization Code**; unauthorized reset attempts are rejected (`403`) and logged in the SHA-256 audit chain.
-- **Authorized Credential Rotation (`SecuritySettingsModal`)**: Signed-in personnel can change their Login Password (by verifying the **previous password**), change the Kill Switch Reset Authorization Code (by verifying the **previous code**), and customize the recovery email and 3 security questions.
+- **Code-Only Kill Switch Authorization (`KillSwitchResetModal`)**: Both **engaging** `EMERGENCY STOP` (`POST /api/mission/emergency-stop`) and performing **Authorized Human Reset** (`POST /api/mission/reset`) require entering the **Kill Switch Authorization Code** (code only; testing default: `1234`). Unauthorized attempts are blocked (`403`) and logged in the SHA-256 audit chain.
+- **Authorized Credential Rotation (`SecuritySettingsModal`)**: Signed-in personnel can change their Login Password (by verifying the **previous password**), change the Kill Switch Authorization Code (by verifying the **previous code**), update the recovery email, and choose 1–3 personal security questions from the selectable question bank (or write custom questions).
 - **Dual-Method Recovery (Login ID/Password & Kill Switch Code)**:
-  1. **Associated Email Verification** (single-use hashed 6-digit OTP; testing email: `harrypotterweasley41@gmail.com`, real SMTP when `SMTP_HOST` is configured, testing inbox preview in sandbox mode).
-  2. **3 Security Questions Challenge** (salted `scrypt` hashed answers).
+  1. **Associated Email Verification**: Single-use hashed 6-digit OTP sent via `nodemailer` SMTP when `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` are configured (e.g., `smtp.gmail.com` port `587` with a Gmail App Password), or testing inbox preview when SMTP is unset. Testing email: `harrypotterweasley41@gmail.com`.
+  2. **Operator-Chosen Security Question**: Operators choose their own questions and answers inside **Security → Recovery & Questions** from a selectable bank of 8 standard questions (or custom). During recovery, the user selects **one question at a time** from a dropdown (never all questions at once).
 
 | Testing Default Setting | Value | Environment Override |
 | --- | --- | --- |
 | **Login ID** | `alias` | `OPERATOR_LOGIN_ID` |
 | **Login Password** | `1234` | `OPERATOR_PASSWORD` |
-| **Kill Switch Reset Authorization Code** | `1234` | `OPERATOR_KILL_SWITCH_CODE` |
+| **Kill Switch Authorization Code (Engage & Reset)** | `1234` | `OPERATOR_KILL_SWITCH_CODE` |
 | **Associated Recovery Email** | `harrypotterweasley41@gmail.com` | `OPERATOR_RECOVERY_EMAIL` |
-| **Security Q1** (`Primary crisis city codename?`) | `vesper` | `OPERATOR_SEC_Q1` / `OPERATOR_SEC_A1` |
-| **Security Q2** (`Primary emergency rescue unit?`) | `rescue alpha` | `OPERATOR_SEC_Q2` / `OPERATOR_SEC_A2` |
-| **Security Q3** (`Primary hospital district in Vesper?`) | `central` | `OPERATOR_SEC_Q3` / `OPERATOR_SEC_A3` |
+| **Security Questions** | Operator-chosen in **Security → Recovery & Questions** (none pre-seeded unless env vars set) | `OPERATOR_SEC_Q1..3` / `OPERATOR_SEC_A1..3` |
+| **Optional Live Email SMTP** | Recommended: `smtp.gmail.com` (port `587`, Gmail App Password) or Resend/Brevo | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` |
 
 ---
 

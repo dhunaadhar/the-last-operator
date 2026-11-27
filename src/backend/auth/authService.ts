@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import fs from 'fs';
+import nodemailer from 'nodemailer';
 import path from 'path';
 import type {
   AuthSessionInfo,
@@ -8,7 +9,6 @@ import type {
   RecoveryCompletionResponse,
   RecoveryOptionsResponse,
   RecoveryTarget,
-  SecurityQuestionPrompt,
 } from '../../shared/types';
 
 interface HashedSecret {
@@ -31,6 +31,7 @@ interface PersistedAuthRecord {
   securityQuestions: StoredSecurityQuestion[];
   passwordUpdatedAt: string;
   killSwitchCodeUpdatedAt: string;
+  envSecQuestionsFingerprint?: string;
 }
 
 interface SessionRecord {
@@ -66,6 +67,17 @@ export class AuthError extends Error {
   }
 }
 
+export const SECURITY_QUESTION_BANK: readonly string[] = [
+  'What was the name of your first pet?',
+  'What city were you born in?',
+  'What was the name of your first school?',
+  "What is your mother's maiden name?",
+  'What was the model of your first car or bike?',
+  'What is the name of your childhood best friend?',
+  'What was your favorite book or movie growing up?',
+  'What street did you grow up on?',
+] as const;
+
 const SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 const EMAIL_CHALLENGE_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const MAX_CHALLENGE_ATTEMPTS = 5;
@@ -92,7 +104,6 @@ function timingSafeStringEquals(a: string, b: string): boolean {
   const aBuf = Buffer.from(a, 'utf8');
   const bBuf = Buffer.from(b, 'utf8');
   if (aBuf.length !== bBuf.length) {
-    // Still run timingSafeEqual on equal-length buffer to keep timing uniform
     crypto.timingSafeEqual(aBuf, aBuf);
     return false;
   }
@@ -123,6 +134,40 @@ function getAuthStorePath(): string {
   return target;
 }
 
+function readEnvSecurityQuestions(): {
+  questions: StoredSecurityQuestion[];
+  fingerprint: string;
+} {
+  const envPairs: Array<[string, string | undefined, string | undefined]> = [
+    ['q1', process.env.OPERATOR_SEC_Q1, process.env.OPERATOR_SEC_A1],
+    ['q2', process.env.OPERATOR_SEC_Q2, process.env.OPERATOR_SEC_A2],
+    ['q3', process.env.OPERATOR_SEC_Q3, process.env.OPERATOR_SEC_A3],
+  ];
+  const rawMaterial: string[] = [];
+  const questions: StoredSecurityQuestion[] = [];
+  for (const [id, q, a] of envPairs) {
+    if (q?.trim() && a?.trim()) {
+      const qTrim = q.trim();
+      const aNorm = a.trim().toLowerCase();
+      rawMaterial.push(`${id}:${qTrim}:${aNorm}`);
+      questions.push({
+        id,
+        question: qTrim,
+        answerHash: hashSecret(aTrimSafe(a), true),
+      });
+    }
+  }
+  const fingerprint =
+    rawMaterial.length > 0
+      ? crypto.createHash('sha256').update(rawMaterial.join('|')).digest('hex')
+      : '';
+  return { questions, fingerprint };
+}
+
+function aTrimSafe(value: string): string {
+  return value.trim();
+}
+
 function createInitialRecord(): PersistedAuthRecord {
   const now = new Date().toISOString();
   const loginId = (process.env.OPERATOR_LOGIN_ID || 'alias').trim();
@@ -134,34 +179,22 @@ function createInitialRecord(): PersistedAuthRecord {
     .trim()
     .toLowerCase();
 
-  const q1 =
-    process.env.OPERATOR_SEC_Q1?.trim() ||
-    'What is the codename of the primary crisis response city?';
-  const a1 = process.env.OPERATOR_SEC_A1?.trim() || 'vesper';
-
-  const q2 =
-    process.env.OPERATOR_SEC_Q2?.trim() ||
-    'What is the designation of the primary emergency rescue unit?';
-  const a2 = process.env.OPERATOR_SEC_A2?.trim() || 'rescue alpha';
-
-  const q3 =
-    process.env.OPERATOR_SEC_Q3?.trim() ||
-    'What is the primary hospital district name in Vesper?';
-  const a3 = process.env.OPERATOR_SEC_A3?.trim() || 'central';
+  // Only pre-seed security questions if explicitly provided via environment variables;
+  // otherwise the authorized operator chooses their own questions from SECURITY_QUESTION_BANK
+  // (or writes custom questions) inside Security -> Recovery & Questions.
+  const { questions: securityQuestions, fingerprint: envSecQuestionsFingerprint } =
+    readEnvSecurityQuestions();
 
   return {
-    version: 1,
+    version: 2,
     loginId,
     passwordHash: hashSecret(password, false),
     killSwitchCodeHash: hashSecret(killSwitchCode, false),
     recoveryEmail,
-    securityQuestions: [
-      { id: 'q1', question: q1, answerHash: hashSecret(a1, true) },
-      { id: 'q2', question: q2, answerHash: hashSecret(a2, true) },
-      { id: 'q3', question: q3, answerHash: hashSecret(a3, true) },
-    ],
+    securityQuestions,
     passwordUpdatedAt: now,
     killSwitchCodeUpdatedAt: now,
+    ...(envSecQuestionsFingerprint ? { envSecQuestionsFingerprint } : {}),
   };
 }
 
@@ -184,15 +217,14 @@ export class OperatorAuthService {
           const parsed = JSON.parse(raw) as PersistedAuthRecord;
           if (
             parsed &&
-            parsed.version === 1 &&
+            parsed.version === 2 &&
             typeof parsed.loginId === 'string' &&
             parsed.passwordHash?.hash &&
             parsed.killSwitchCodeHash?.hash &&
             typeof parsed.recoveryEmail === 'string' &&
-            Array.isArray(parsed.securityQuestions) &&
-            parsed.securityQuestions.length === 3
+            Array.isArray(parsed.securityQuestions)
           ) {
-            // Explicit environment secrets override persisted fallback defaults when provided
+            let dirty = false;
             if (process.env.OPERATOR_LOGIN_ID?.trim()) {
               parsed.loginId = process.env.OPERATOR_LOGIN_ID.trim();
             }
@@ -208,11 +240,23 @@ export class OperatorAuthService {
             if (process.env.OPERATOR_RECOVERY_EMAIL?.trim()) {
               parsed.recoveryEmail = process.env.OPERATOR_RECOVERY_EMAIL.trim().toLowerCase();
             }
+            const envSec = readEnvSecurityQuestions();
+            if (
+              envSec.fingerprint &&
+              envSec.fingerprint !== parsed.envSecQuestionsFingerprint
+            ) {
+              parsed.securityQuestions = envSec.questions;
+              parsed.envSecQuestionsFingerprint = envSec.fingerprint;
+              dirty = true;
+            }
+            if (dirty) {
+              this.persist(parsed);
+            }
             return parsed;
           }
         }
       } catch {
-        // Fall through to clean initialization if store cannot be read
+        // Fall through to clean initialization if store is legacy v1 or unreadable
       }
     }
 
@@ -282,6 +326,8 @@ export class OperatorAuthService {
         id: q.id,
         question: q.question,
       })),
+      securityQuestionsConfigured: this.record.securityQuestions.length > 0,
+      questionBank: [...SECURITY_QUESTION_BANK],
       passwordUpdatedAt: this.record.passwordUpdatedAt,
       killSwitchCodeUpdatedAt: this.record.killSwitchCodeUpdatedAt,
     };
@@ -294,6 +340,8 @@ export class OperatorAuthService {
         id: q.id,
         question: q.question,
       })),
+      securityQuestionsConfigured: this.record.securityQuestions.length > 0,
+      questionBank: [...SECURITY_QUESTION_BANK],
       smtpConfigured: Boolean(process.env.SMTP_HOST && process.env.SMTP_USER),
     };
   }
@@ -355,8 +403,12 @@ export class OperatorAuthService {
     }
   }
 
-  public verifyKillSwitchResetCode(code: string, clientKey = 'local'): boolean {
-    const bucketKey = `kill_reset:${clientKey}`;
+  /**
+   * Code-only authorization verification required for BOTH engaging Emergency Stop
+   * and performing Authorized Human Reset.
+   */
+  public verifyKillSwitchCode(code: string, clientKey = 'local'): boolean {
+    const bucketKey = `kill_auth:${clientKey}`;
     this.assertNotRateLimited(bucketKey);
 
     const valid = verifySecret(code.trim(), this.record.killSwitchCodeHash, false);
@@ -366,6 +418,10 @@ export class OperatorAuthService {
     }
     this.clearFailures(bucketKey);
     return true;
+  }
+
+  public verifyKillSwitchResetCode(code: string, clientKey = 'local'): boolean {
+    return this.verifyKillSwitchCode(code, clientKey);
   }
 
   public changePassword(
@@ -432,7 +488,7 @@ export class OperatorAuthService {
     currentPassword: string,
     params: {
       recoveryEmail?: string;
-      securityQuestions?: Array<{ id: string; question: string; answer?: string }>;
+      securityQuestions?: Array<{ id?: string; question: string; answer?: string }>;
     }
   ): OperatorProfile {
     if (!verifySecret(currentPassword, this.record.passwordHash, false)) {
@@ -451,29 +507,61 @@ export class OperatorAuthService {
       this.record.recoveryEmail = normalized;
     }
 
-    if (params.securityQuestions && params.securityQuestions.length === 3) {
+    if (params.securityQuestions) {
+      if (params.securityQuestions.length < 1 || params.securityQuestions.length > 3) {
+        throw new AuthError(
+          'Please configure between 1 and 3 security questions.',
+          400,
+          'INVALID_QUESTION_COUNT'
+        );
+      }
+
+      const seenQuestions = new Set<string>();
       const updatedQuestions: StoredSecurityQuestion[] = params.securityQuestions.map(
         (item, idx) => {
-          const existing = this.record.securityQuestions[idx];
           const questionText = item.question.trim();
-          if (questionText.length < 8) {
+          if (questionText.length < 3) {
             throw new AuthError(
-              `Security question ${idx + 1} must be at least 8 characters.`,
+              `Security question ${idx + 1} must be at least 3 characters.`,
               400,
               'INVALID_QUESTION'
             );
           }
-          const answerHash =
-            item.answer && item.answer.trim().length > 0
-              ? hashSecret(item.answer.trim(), true)
-              : existing.answerHash;
+          const lowerQ = questionText.toLowerCase();
+          if (seenQuestions.has(lowerQ)) {
+            throw new AuthError(
+              'Please choose distinct security questions.',
+              400,
+              'DUPLICATE_QUESTION'
+            );
+          }
+          seenQuestions.add(lowerQ);
+
+          const existing =
+            (item.id ? this.record.securityQuestions.find((q) => q.id === item.id) : undefined) ??
+            this.record.securityQuestions.find(
+              (q) => q.question.trim().toLowerCase() === lowerQ
+            );
+
+          const providedAnswer = item.answer?.trim() ?? '';
+          if (!providedAnswer && !existing) {
+            throw new AuthError(
+              `Please enter an answer for security question ${idx + 1}.`,
+              400,
+              'MISSING_ANSWER'
+            );
+          }
+
           return {
-            id: existing.id,
+            id: existing?.id ?? `q_${idx + 1}_${crypto.randomBytes(3).toString('hex')}`,
             question: questionText,
-            answerHash,
+            answerHash: providedAnswer
+              ? hashSecret(providedAnswer, true)
+              : existing!.answerHash,
           };
         }
       );
+
       this.record.securityQuestions = updatedQuestions;
     }
 
@@ -482,11 +570,11 @@ export class OperatorAuthService {
   }
 
   // --- RECOVERY METHOD 1: ASSOCIATED EMAIL VERIFICATION ---
-  public requestEmailRecovery(
+  public async requestEmailRecovery(
     email: string,
     target: RecoveryTarget,
     clientKey = 'local'
-  ): EmailRecoveryRequestResponse {
+  ): Promise<EmailRecoveryRequestResponse> {
     const bucketKey = `recovery_req:${clientKey}`;
     this.assertNotRateLimited(bucketKey);
 
@@ -503,7 +591,6 @@ export class OperatorAuthService {
 
     this.clearFailures(bucketKey);
 
-    // Prune expired challenges
     const now = Date.now();
     for (const [id, ch] of this.emailChallenges.entries()) {
       if (ch.expiresAt < now || ch.consumed) {
@@ -524,21 +611,69 @@ export class OperatorAuthService {
       consumed: false,
     });
 
-    const smtpConfigured = Boolean(process.env.SMTP_HOST && process.env.SMTP_USER);
+    const smtpHost = process.env.SMTP_HOST?.trim();
+    const smtpUser = process.env.SMTP_USER?.trim();
+    const smtpPass = process.env.SMTP_PASS?.trim();
+    const smtpPort = Number(process.env.SMTP_PORT || 587);
+    const smtpFrom = process.env.SMTP_FROM?.trim() || smtpUser || 'no-reply@the-last-operator.local';
+    const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass) && !isTestRuntime();
+
     const subject =
       target === 'kill_switch'
-        ? '[THE LAST OPERATOR] Kill Switch Reset Authorization Recovery Code'
+        ? '[THE LAST OPERATOR] Kill Switch Authorization Code Recovery'
         : '[THE LAST OPERATOR] Operator Login ID & Password Recovery Code';
 
-    if (smtpConfigured) {
-      return {
-        challengeId,
-        target,
-        maskedEmail: maskEmailAddress(this.record.recoveryEmail),
-        expiresInSeconds: Math.floor(EMAIL_CHALLENGE_TTL_MS / 1000),
-        deliveryMode: 'smtp',
-        message: `Verification code dispatched to ${maskEmailAddress(this.record.recoveryEmail)}.`,
-      };
+    if (smtpConfigured && smtpHost && smtpUser && smtpPass) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: {
+            user: smtpUser,
+            pass: smtpPass,
+          },
+        });
+        await transporter.sendMail({
+          from: smtpFrom,
+          to: this.record.recoveryEmail,
+          subject,
+          text: [
+            'THE LAST OPERATOR — Command Authorization Recovery',
+            '',
+            `Target: ${target === 'kill_switch' ? 'Kill Switch Authorization Code' : 'Operator Login ID & Password'}`,
+            `One-Time 6-Digit Verification Code: ${rawCode}`,
+            '',
+            'This code expires in 10 minutes and can only be used once.',
+            'If you did not request this code, ignore this message and review your Command Center audit log.',
+          ].join('\n'),
+        });
+
+        return {
+          challengeId,
+          target,
+          maskedEmail: maskEmailAddress(this.record.recoveryEmail),
+          expiresInSeconds: Math.floor(EMAIL_CHALLENGE_TTL_MS / 1000),
+          deliveryMode: 'smtp',
+          message: `Verification code sent via SMTP to ${maskEmailAddress(this.record.recoveryEmail)}.`,
+        };
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : 'SMTP dispatch error';
+        return {
+          challengeId,
+          target,
+          maskedEmail: maskEmailAddress(this.record.recoveryEmail),
+          expiresInSeconds: Math.floor(EMAIL_CHALLENGE_TTL_MS / 1000),
+          deliveryMode: 'testing_preview',
+          message: `SMTP delivery failed (${detail}). Showing testing fallback code for ${this.record.recoveryEmail}.`,
+          testingInboxPreview: {
+            to: this.record.recoveryEmail,
+            subject,
+            verificationCode: rawCode,
+            note: 'Verify SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASS (e.g. Gmail App Password) in Secrets for live email delivery.',
+          },
+        };
+      }
     }
 
     return {
@@ -552,7 +687,7 @@ export class OperatorAuthService {
         to: this.record.recoveryEmail,
         subject,
         verificationCode: rawCode,
-        note: 'SMTP_HOST is not configured in this preview sandbox; this one-time code is shown here for testing verification.',
+        note: 'SMTP is not configured yet; this one-time code is shown here for testing verification.',
       },
     };
   }
@@ -611,10 +746,11 @@ export class OperatorAuthService {
     return this.applyRecoveryUpdate(params.target, params.newSecret, params.newLoginId);
   }
 
-  // --- RECOVERY METHOD 2: SECURITY QUESTIONS CHALLENGE ---
-  public verifySecurityQuestionsRecovery(
+  // --- RECOVERY METHOD 2: SINGLE CHOSEN SECURITY QUESTION ---
+  public verifySecurityQuestionRecovery(
     params: {
-      answers: Array<{ id: string; answer: string }>;
+      questionId: string;
+      answer: string;
       target: RecoveryTarget;
       newSecret?: string;
       newLoginId?: string;
@@ -624,25 +760,26 @@ export class OperatorAuthService {
     const bucketKey = `recovery_questions:${clientKey}`;
     this.assertNotRateLimited(bucketKey);
 
-    if (!Array.isArray(params.answers) || params.answers.length !== this.record.securityQuestions.length) {
+    if (this.record.securityQuestions.length === 0) {
+      throw new AuthError(
+        'No personal security questions have been set up yet. Use Recovery Email or configure security questions in Security Settings.',
+        400,
+        'SECURITY_QUESTIONS_NOT_CONFIGURED'
+      );
+    }
+
+    const storedQ = this.record.securityQuestions.find((q) => q.id === params.questionId);
+    if (!storedQ) {
       this.recordFailure(bucketKey);
-      throw new AuthError('All 3 security questions must be answered.', 400, 'INCOMPLETE_ANSWERS');
+      throw new AuthError('Selected security question is invalid.', 400, 'INVALID_QUESTION');
     }
 
-    let allMatched = true;
-    for (const storedQ of this.record.securityQuestions) {
-      const provided = params.answers.find((a) => a.id === storedQ.id);
-      if (!provided || !verifySecret(provided.answer, storedQ.answerHash, true)) {
-        allMatched = false;
-      }
-    }
-
-    if (!allMatched) {
+    if (!verifySecret(params.answer, storedQ.answerHash, true)) {
       this.recordFailure(bucketKey);
       throw new AuthError(
-        'One or more security question answers did not match.',
+        'Security question answer did not match.',
         403,
-        'SECURITY_ANSWERS_MISMATCH'
+        'SECURITY_ANSWER_MISMATCH'
       );
     }
 
@@ -680,7 +817,6 @@ export class OperatorAuthService {
       };
     }
 
-    // target === 'kill_switch'
     const cleanedCode = (newSecret ?? '').trim();
     if (cleanedCode.length < 4 || cleanedCode.length > 32) {
       throw new AuthError(
@@ -696,7 +832,7 @@ export class OperatorAuthService {
       success: true,
       target: 'kill_switch',
       recoveredLoginId: this.record.loginId,
-      message: 'Identity verified. Kill Switch Reset Authorization Code has been updated.',
+      message: 'Identity verified. Kill Switch authorization code has been updated.',
     };
   }
 }

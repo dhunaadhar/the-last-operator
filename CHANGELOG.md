@@ -1,15 +1,15 @@
 # CHANGELOG.md — THE LAST OPERATOR Autonomy & Hackathon Upgrade
 
-## v2.1.0 — Operator Authorization Gate, Kill Switch Reset Code & Dual-Method Recovery
+## v2.1.0 — Operator Authorization Gate, Code-Authorized Kill Switch & Dual-Method Recovery
 
 ### Security & Access Control
 - **Operator Login & Authorization Gate (`src/backend/auth/authService.ts`, `src/components/LoginPage.tsx`)**: Protected all `/api/*` mission, telemetry, SSE, benchmark, and stress endpoints with server-verified `Authorization: Bearer` tokens held strictly in memory, salted `scrypt` hashing, and sliding-window brute-force rate limiting. Testing default credentials: Login ID `alias`, Password `1234` (overridable via `OPERATOR_LOGIN_ID` / `OPERATOR_PASSWORD`).
-- **Authorized Kill Switch Human Reset (`src/components/KillSwitchResetModal.tsx`, `server.ts`, `src/backend/controller.ts`)**: Clearing an engaged Emergency Kill Switch now requires a verified **Kill Switch Reset Authorization Code** (testing default: `1234`, overridable via `OPERATOR_KILL_SWITCH_CODE`). Unauthorized reset attempts and scenario-switch bypasses are blocked (`403`) and logged to the SHA-256 audit chain (`KILL_SWITCH_RESET_DENIED` / `KILL_SWITCH_RESET_AUTHORIZED`).
-- **Authorized Credential Rotation (`src/components/SecuritySettingsModal.tsx`)**: Signed-in operators can change their Login Password (by verifying the previous password), change the Kill Switch Reset Authorization Code (by verifying the previous code), and manage the associated recovery email and 3 security questions.
-- **Dual-Method Recovery (`src/components/CredentialRecoveryPanel.tsx`)**: Added two independent recovery/retrieval channels for both Operator Login (ID & Password) and Kill Switch Reset Code:
-  1. **Associated Email Verification** (`harrypotterweasley41@gmail.com` default; single-use hashed 6-digit OTP with 10-minute expiry and testing inbox preview when SMTP is unset).
-  2. **3 Security Questions Challenge** (`vesper`, `rescue alpha`, `central` defaults; case-insensitive `scrypt`-hashed verification).
-- **Automated Verification**: Added `tests/auth_and_kill_switch_auth.test.ts` covering login, Bearer enforcement, Kill Switch code enforcement, previous-password/code rotation, email OTP recovery, and security question recovery/customization.
+- **Code-Only Kill Switch Authorization — Engage & Reset (`src/components/KillSwitchResetModal.tsx`, `server.ts`, `src/backend/controller.ts`)**: Both **engaging** `EMERGENCY STOP` and performing **Authorized Human Reset** require a verified **Kill Switch Authorization Code** (code only; testing default: `1234`, overridable via `OPERATOR_KILL_SWITCH_CODE`). Unauthorized attempts and scenario-switch bypasses are blocked (`403`) and logged to the SHA-256 audit chain (`KILL_SWITCH_ENGAGE_DENIED` / `KILL_SWITCH_ENGAGE_AUTHORIZED` / `KILL_SWITCH_RESET_DENIED` / `KILL_SWITCH_RESET_AUTHORIZED`).
+- **Authorized Credential Rotation (`src/components/SecuritySettingsModal.tsx`)**: Signed-in operators can change their Login Password (by verifying the previous password), change the Kill Switch Authorization Code (by verifying the previous code), update the associated recovery email, and choose 1–3 personal security questions from a selectable 8-question bank (or custom questions).
+- **Dual-Method Recovery (`src/components/CredentialRecoveryPanel.tsx`)**: Added two independent recovery/retrieval channels for both Operator Login (ID & Password) and Kill Switch Authorization Code:
+  1. **Associated Email Verification** (`harrypotterweasley41@gmail.com` default; single-use hashed 6-digit OTP with 10-minute expiry, live SMTP email sending via `nodemailer` when `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` are configured, and testing inbox preview when SMTP is unset).
+  2. **Operator-Chosen Security Question** (choose **one** question at a time from a dropdown of the operator's chosen questions — never all at once, with zero unrequested pre-filled trivia).
+- **Automated Verification**: Added `tests/auth_and_kill_switch_auth.test.ts` (5/5 passing; 34/34 total across 8 test files).
 
 ---
 

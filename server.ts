@@ -123,14 +123,14 @@ export function createCommandApp() {
     target: recoveryTargetEnum,
   });
 
-  app.post('/api/auth/recovery/email/request', (req, res) => {
+  app.post('/api/auth/recovery/email/request', async (req, res) => {
     const parsed = emailRecoveryRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: 'Valid recovery email and target are required.' });
       return;
     }
     try {
-      const response = operatorAuthService.requestEmailRecovery(
+      const response = await operatorAuthService.requestEmailRecovery(
         parsed.data.email,
         parsed.data.target,
         getClientKey(req)
@@ -187,14 +187,8 @@ export function createCommandApp() {
   });
 
   const questionsRecoverySchema = z.object({
-    answers: z
-      .array(
-        z.object({
-          id: z.string().min(1).max(32),
-          answer: z.string().trim().min(1).max(120),
-        })
-      )
-      .length(3),
+    questionId: z.string().min(1).max(40),
+    answer: z.string().trim().min(1).max(120),
     target: recoveryTargetEnum,
     newSecret: z.string().min(4).max(64).optional(),
     newLoginId: z.string().trim().min(2).max(64).optional(),
@@ -203,23 +197,23 @@ export function createCommandApp() {
   app.post('/api/auth/recovery/questions/verify', (req, res) => {
     const parsed = questionsRecoverySchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ error: 'Answers to all 3 security questions are required.' });
+      res.status(400).json({ error: 'Please select a security question and provide your answer.' });
       return;
     }
     try {
-      const result = operatorAuthService.verifySecurityQuestionsRecovery(
+      const result = operatorAuthService.verifySecurityQuestionRecovery(
         parsed.data,
         getClientKey(req)
       );
       missionController.recordSecurityEvent({
         eventType: 'CREDENTIAL_RECOVERED_QUESTIONS',
-        observation: `Completed 3-question security challenge for target "${parsed.data.target}".`,
-        decision: 'Verify hashed security answers and update protected credential',
-        action: 'verify_security_questions',
+        observation: `Completed security question verification for target "${parsed.data.target}".`,
+        decision: 'Verify hashed security answer and update protected credential',
+        action: 'verify_security_question',
         target: parsed.data.target,
         actor: result.recoveredLoginId,
         result: 'success',
-        verification: 'All 3 security questions verified',
+        verification: 'Selected security question verified',
       });
       res.json(result);
     } catch (err) {
@@ -325,12 +319,13 @@ export function createCommandApp() {
     securityQuestions: z
       .array(
         z.object({
-          id: z.string().min(1).max(32),
-          question: z.string().trim().min(8).max(160),
+          id: z.string().min(1).max(40).optional(),
+          question: z.string().trim().min(3).max(160),
           answer: z.string().trim().max(120).optional(),
         })
       )
-      .length(3)
+      .min(1)
+      .max(3)
       .optional(),
   });
 
@@ -527,14 +522,72 @@ export function createCommandApp() {
 
   const stopSchema = z.object({
     reason: z.string().min(1).max(200).optional(),
+    authorizationCode: z.string().trim().min(1).max(64).optional(),
   });
   app.post('/api/mission/emergency-stop', (req: AuthenticatedRequest, res) => {
     const parsed = stopSchema.safeParse(req.body ?? {});
     const actor = req.operator?.loginId ?? 'Human commander';
+    const currentState = missionController.getState();
+
+    const providedCode = parsed.success ? (parsed.data.authorizationCode ?? '') : '';
+    if (!providedCode) {
+      missionController.recordSecurityEvent({
+        eventType: 'KILL_SWITCH_ENGAGE_DENIED',
+        observation: `Operator "${actor}" attempted to activate Emergency Kill Switch without providing authorization code.`,
+        decision: 'Block Emergency Stop activation until Kill Switch code is verified',
+        action: 'emergency_stop',
+        target: currentState.missionId,
+        actor,
+        result: 'blocked',
+        verification: 'Missing Kill Switch Authorization Code',
+        severity: 'warning',
+      });
+      res.status(403).json({
+        error: 'Kill Switch Authorization Code is required to engage Emergency Stop.',
+        code: 'KILL_SWITCH_AUTH_REQUIRED',
+      });
+      return;
+    }
+
+    try {
+      const valid = operatorAuthService.verifyKillSwitchCode(providedCode, getClientKey(req));
+      if (!valid) {
+        missionController.recordSecurityEvent({
+          eventType: 'KILL_SWITCH_ENGAGE_DENIED',
+          observation: `Operator "${actor}" submitted an invalid Kill Switch Authorization Code while attempting Emergency Stop.`,
+          decision: 'Reject Emergency Stop activation',
+          action: 'emergency_stop',
+          target: currentState.missionId,
+          actor,
+          result: 'rejected',
+          verification: 'Authorization code mismatch',
+          severity: 'warning',
+        });
+        res.status(403).json({
+          error: 'Invalid Kill Switch Authorization Code. Emergency Stop was not activated.',
+          code: 'INVALID_KILL_SWITCH_CODE',
+        });
+        return;
+      }
+    } catch (err) {
+      handleAuthError(res, err);
+      return;
+    }
+
     const reason =
       parsed.success && parsed.data.reason
         ? parsed.data.reason
-        : `Operator (${actor}) triggered Emergency Kill Switch`;
+        : `Authorized operator (${actor}) triggered Emergency Kill Switch`;
+    missionController.recordSecurityEvent({
+      eventType: 'KILL_SWITCH_ENGAGE_AUTHORIZED',
+      observation: `Operator "${actor}" verified Kill Switch Authorization Code for Emergency Stop.`,
+      decision: 'Authorize immediate Emergency Kill Switch activation',
+      action: 'emergency_stop',
+      target: currentState.missionId,
+      actor,
+      result: 'success',
+      verification: 'Kill switch code verified',
+    });
     res.json(missionController.emergencyStop(reason));
   });
 

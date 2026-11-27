@@ -74,11 +74,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated, sessionNo
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-cyan-400 font-mono">02.</span>
-                <span>Emergency Kill Switch human reset requires a separate authorization code.</span>
+                <span>Code-only authorization required to both engage and reset the Emergency Kill Switch.</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-cyan-400 font-mono">03.</span>
-                <span>Dual-channel recovery via associated email and 3 security questions.</span>
+                <span>Dual-channel recovery via associated email and operator-chosen security questions.</span>
               </li>
               <li className="flex items-start gap-2">
                 <span className="text-cyan-400 font-mono">04.</span>
@@ -174,7 +174,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated, sessionNo
               </form>
 
               <div className="pt-4 border-t border-[#1E2534] flex items-center justify-between gap-4 text-xs">
-                <span className="text-slate-400">Forgot Login ID, Password, or Reset Code?</span>
+                <span className="text-slate-400">Forgot Login ID or Password?</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -183,13 +183,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated, sessionNo
                   }}
                   className="text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer whitespace-nowrap"
                 >
-                  Recover / Reset Access
+                  Recover Login Access
                 </button>
               </div>
             </div>
           ) : (
             <CredentialRecoveryPanel
               defaultTarget="login"
+              lockTarget
               onRecovered={handleRecovered}
               onBack={() => setView('login')}
               backLabel="Back to Sign In"

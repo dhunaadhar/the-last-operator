@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, KeyRound, Lock, Shield, X } from 'lucide-react';
+import { CheckCircle2, KeyRound, Lock, Plus, Shield, Trash2, X } from 'lucide-react';
 import { api } from '../services/api';
 import type { OperatorProfile } from '../shared/types';
 
@@ -7,6 +7,39 @@ interface SecuritySettingsModalProps {
   operator: OperatorProfile;
   onOperatorUpdated: (operator: OperatorProfile) => void;
   onClose: () => void;
+}
+
+const CUSTOM_OPTION = '__custom__';
+
+interface EditableQuestionRow {
+  id?: string;
+  selectedOption: string;
+  customQuestion: string;
+  answer: string;
+  isExisting: boolean;
+}
+
+function toEditableRows(operator: OperatorProfile): EditableQuestionRow[] {
+  if (operator.securityQuestions.length > 0) {
+    return operator.securityQuestions.map((q) => {
+      const inBank = operator.questionBank.includes(q.question);
+      return {
+        id: q.id,
+        selectedOption: inBank ? q.question : CUSTOM_OPTION,
+        customQuestion: inBank ? '' : q.question,
+        answer: '',
+        isExisting: true,
+      };
+    });
+  }
+  return [
+    {
+      selectedOption: operator.questionBank[0] ?? CUSTOM_OPTION,
+      customQuestion: '',
+      answer: '',
+      isExisting: false,
+    },
+  ];
 }
 
 export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
@@ -26,15 +59,11 @@ export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
   const [newKillCode, setNewKillCode] = useState('');
   const [confirmKillCode, setConfirmKillCode] = useState('');
 
-  // Recovery Email & Security Questions state
+  // Recovery Email & Selectable Security Questions state
   const [currentPasswordForRecovery, setCurrentPasswordForRecovery] = useState('');
   const [recoveryEmail, setRecoveryEmail] = useState(operator.recoveryEmail);
-  const [questions, setQuestions] = useState(
-    operator.securityQuestions.map((q) => ({
-      id: q.id,
-      question: q.question,
-      answer: '',
-    }))
+  const [questionRows, setQuestionRows] = useState<EditableQuestionRow[]>(() =>
+    toEditableRows(operator)
   );
 
   const [submitting, setSubmitting] = useState(false);
@@ -103,6 +132,27 @@ export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
     }
   };
 
+  const handleAddQuestionSlot = () => {
+    if (questionRows.length >= 3) return;
+    const used = new Set(questionRows.map((r) => r.selectedOption));
+    const nextAvailable =
+      operator.questionBank.find((q) => !used.has(q)) ?? CUSTOM_OPTION;
+    setQuestionRows((prev) => [
+      ...prev,
+      {
+        selectedOption: nextAvailable,
+        customQuestion: '',
+        answer: '',
+        isExisting: false,
+      },
+    ]);
+  };
+
+  const handleRemoveQuestionSlot = (index: number) => {
+    if (questionRows.length <= 1) return;
+    setQuestionRows((prev) => prev.filter((_, i) => i !== index));
+  };
+
   const handleRecoveryUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -112,26 +162,37 @@ export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
       return;
     }
 
+    const preparedQuestions = questionRows.map((row) => {
+      const question =
+        row.selectedOption === CUSTOM_OPTION ? row.customQuestion.trim() : row.selectedOption;
+      return {
+        ...(row.id ? { id: row.id } : {}),
+        question,
+        ...(row.answer.trim() ? { answer: row.answer.trim() } : {}),
+      };
+    });
+
+    for (let i = 0; i < preparedQuestions.length; i++) {
+      if (preparedQuestions[i].question.length < 3) {
+        setError(`Question ${i + 1} must be at least 3 characters.`);
+        return;
+      }
+      if (!questionRows[i].isExisting && !preparedQuestions[i].answer) {
+        setError(`Please provide an answer for Question ${i + 1}.`);
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const res = await api.updateSecuritySettings({
         currentPassword: currentPasswordForRecovery,
         recoveryEmail: recoveryEmail.trim(),
-        securityQuestions: questions.map((q) => ({
-          id: q.id,
-          question: q.question.trim(),
-          ...(q.answer.trim() ? { answer: q.answer.trim() } : {}),
-        })),
+        securityQuestions: preparedQuestions,
       });
       onOperatorUpdated(res.operator);
       setCurrentPasswordForRecovery('');
-      setQuestions(
-        res.operator.securityQuestions.map((q) => ({
-          id: q.id,
-          question: q.question,
-          answer: '',
-        }))
-      );
+      setQuestionRows(toEditableRows(res.operator));
       setSuccess(res.message);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update recovery settings.');
@@ -282,8 +343,8 @@ export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
           {tab === 'kill_switch' && (
             <form onSubmit={handleKillCodeChange} className="space-y-3.5">
               <p className="text-xs text-slate-400">
-                Change the authorization code required to perform a Human Reset after Emergency Stop
-                is engaged.
+                Change the authorization code required to both engage Emergency Stop and perform an
+                Authorized Human Reset.
               </p>
               <div>
                 <label className="block text-xs font-medium text-slate-300 mb-1">
@@ -340,9 +401,9 @@ export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
           {tab === 'recovery' && (
             <form onSubmit={handleRecoveryUpdate} className="space-y-3.5">
               <p className="text-xs text-slate-400">
-                Configure the associated recovery email and 3 security questions used if Login ID,
-                Password, or Kill Switch Code is forgotten. Leave an answer blank to keep its
-                existing hashed value.
+                Choose 1 to 3 security questions from the options list (or write your own) and set
+                your personal answers. During recovery, you will choose one question at a time to
+                verify.
               </p>
 
               <div>
@@ -359,35 +420,103 @@ export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
               </div>
 
               <div className="space-y-3 pt-1">
-                {questions.map((q, idx) => (
-                  <div key={q.id} className="p-3 bg-[#090B10] border border-[#1E2534] space-y-2">
-                    <label className="block text-[11px] font-mono text-slate-400">
-                      SECURITY QUESTION {idx + 1}
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={q.question}
-                      onChange={(e) =>
-                        setQuestions((prev) =>
-                          prev.map((item) =>
-                            item.id === q.id ? { ...item, question: e.target.value } : item
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-300">
+                    Personal Security Questions ({questionRows.length}/3)
+                  </span>
+                  {questionRows.length < 3 && (
+                    <button
+                      type="button"
+                      onClick={handleAddQuestionSlot}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-cyan-300 bg-[#141924] border border-[#242C3D] hover:border-cyan-500/50 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Add Question Option
+                    </button>
+                  )}
+                </div>
+
+                {questionRows.map((row, idx) => (
+                  <div
+                    key={row.id ?? `slot-${idx}`}
+                    className="p-3 bg-[#090B10] border border-[#1E2534] space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-mono text-slate-400">
+                        QUESTION OPTION {idx + 1}
+                      </label>
+                      {questionRows.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveQuestionSlot(idx)}
+                          aria-label={`Remove question ${idx + 1}`}
+                          className="text-slate-500 hover:text-red-400 cursor-pointer p-0.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <select
+                      value={row.selectedOption}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setQuestionRows((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? {
+                                  ...item,
+                                  selectedOption: val,
+                                  isExisting: false,
+                                  id: undefined,
+                                }
+                              : item
                           )
-                        )
-                      }
+                        );
+                      }}
                       className="w-full px-2.5 py-1.5 text-xs bg-[#0D1017] border border-[#242C3D] text-white focus:outline-none focus:border-cyan-500"
-                    />
+                    >
+                      {operator.questionBank.map((q) => (
+                        <option key={q} value={q}>
+                          {q}
+                        </option>
+                      ))}
+                      <option value={CUSTOM_OPTION}>Write a custom security question...</option>
+                    </select>
+
+                    {row.selectedOption === CUSTOM_OPTION && (
+                      <input
+                        type="text"
+                        required
+                        value={row.customQuestion}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setQuestionRows((prev) =>
+                            prev.map((item, i) =>
+                              i === idx ? { ...item, customQuestion: val } : item
+                            )
+                          );
+                        }}
+                        placeholder="Type your custom security question"
+                        className="w-full px-2.5 py-1.5 text-xs bg-[#0D1017] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                      />
+                    )}
+
                     <input
                       type="password"
-                      value={q.answer}
-                      onChange={(e) =>
-                        setQuestions((prev) =>
-                          prev.map((item) =>
-                            item.id === q.id ? { ...item, answer: e.target.value } : item
-                          )
-                        )
+                      required={!row.isExisting}
+                      value={row.answer}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setQuestionRows((prev) =>
+                          prev.map((item, i) => (i === idx ? { ...item, answer: val } : item))
+                        );
+                      }}
+                      placeholder={
+                        row.isExisting
+                          ? 'New answer (leave blank to keep existing saved answer)'
+                          : 'Enter your answer (required)'
                       }
-                      placeholder="New answer (leave blank to keep current answer)"
                       className="w-full px-2.5 py-1.5 text-xs bg-[#0D1017] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
                     />
                   </div>

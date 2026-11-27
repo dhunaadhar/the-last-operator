@@ -4,7 +4,7 @@
 
 ## 1. Non-Bypassable Safety Invariants
 
-1. **Emergency Kill Switch (`EMERGENCY STOP`) & Authorized Human Reset**
+1. **Emergency Kill Switch (`EMERGENCY STOP`) & Code-Only Authorization (Engage & Reset)**
    - Located permanently in the top-right corner of the Command Center header (`HeaderBar.tsx`, red `EMERGENCY STOP` button) and exposed via `POST /api/mission/emergency-stop`.
    - Enforced at **four independent layers**:
      1. `MissionController` clears the simulation interval timer immediately.
@@ -12,8 +12,8 @@
      3. `runAgentCycle()` immediately exits when `state.killSwitch.active === true`.
      4. `executeTool()` / `validateToolPolicy()` strictly rejects every tool invocation while the kill switch is active (`EMERGENCY KILL SWITCH ACTIVE: All autonomous actions are strictly blocked until human reset.`).
    - Cannot be bypassed by `start`, scenario switching, `resume`, `skip-event`, directives, or AI proposals.
-   - **Human Reset Authorization Code**: Clearing an engaged Emergency Kill Switch via `POST /api/mission/reset` requires a verified **Kill Switch Reset Authorization Code** (server-side salted `scrypt` hash). Missing or invalid codes return `403 Forbidden`, keep the kill switch locked, and append a `KILL_SWITCH_RESET_DENIED` audit record; valid authorization logs `KILL_SWITCH_RESET_AUTHORIZED`.
-     - **Testing Default Reset Code**: `1234` (override via `OPERATOR_KILL_SWITCH_CODE` in environment secrets; rotatable in **Security → Kill Switch Code** by entering the previous code).
+   - **Code-Only Kill Switch Authorization (Engage & Human Reset)**: Both activating `EMERGENCY STOP` (`POST /api/mission/emergency-stop`) and clearing an engaged Kill Switch (`POST /api/mission/reset`) require verifying the **Kill Switch Authorization Code** (code only; server-side salted `scrypt` hash). Missing or invalid codes return `403 Forbidden` and append `KILL_SWITCH_ENGAGE_DENIED` / `KILL_SWITCH_RESET_DENIED` audit records; valid authorization logs `KILL_SWITCH_ENGAGE_AUTHORIZED` / `KILL_SWITCH_RESET_AUTHORIZED`.
+     - **Testing Default Authorization Code**: `1234` (override via `OPERATOR_KILL_SWITCH_CODE` in environment secrets; rotatable in **Security → Kill Switch Code** by entering the previous code).
 
 2. **Operator Login & Command Authorization Gate (`src/backend/auth/authService.ts`)**
    - All operational API routes (`/api/state`, `/api/events`, `/api/ai/status`, `/api/mission/*`, `/api/benchmark/*`, `/api/stress/*`, and security management routes) require a valid server-issued `Authorization: Bearer` token held strictly in memory (never stored in `localStorage` or `sessionStorage`).
@@ -23,14 +23,10 @@
      - **Password**: `1234` (override via `OPERATOR_PASSWORD`)
    - **Authorized Credential Rotation**: Signed-in operators can change their Login Password (by verifying the **previous password**) and Kill Switch Authorization Code (by verifying the **previous code**) via the **Security** modal (`POST /api/auth/change-password` and `POST /api/auth/change-kill-switch-code`). Password rotation automatically revokes other active sessions.
 
-3. **Dual-Method Credential Recovery (For Both Login Access & Kill Switch Reset Code)**
-   - If an authorized operator forgets their **Login ID**, **Login Password**, or **Kill Switch Reset Authorization Code**, two independent verification channels are available from both the Login page and the Kill Switch Reset modal:
-     1. **Method 1 — Associated Email Verification**: Verifies the registered recovery email (testing default: `harrypotterweasley41@gmail.com`, override via `OPERATOR_RECOVERY_EMAIL`), issues a single-use hashed 6-digit OTP (10-minute TTL, max 5 attempts), reveals the verified Login ID, and allows setting a new Login Password or Kill Switch Reset Code. Uses SMTP when `SMTP_HOST` is configured, or Testing Mode Email Dispatch Preview in local/sandbox testing.
-     2. **Method 2 — 3 Security Questions Challenge**: Verifies all 3 configured security questions (case-insensitive trimmed answers hashed with `scrypt`), reveals the verified Login ID, and allows resetting either the Login Password or Kill Switch Reset Code. Authorized personnel can update the recovery email and all 3 security questions/answers from **Security → Recovery & Questions** after confirming their current password.
-     - **Testing Default Security Questions & Answers**:
-       1. *"What is the codename of the primary crisis response city?"* → `vesper` (`OPERATOR_SEC_A1`)
-       2. *"What is the designation of the primary emergency rescue unit?"* → `rescue alpha` (`OPERATOR_SEC_A2`)
-       3. *"What is the primary hospital district name in Vesper?"* → `central` (`OPERATOR_SEC_A3`)
+3. **Dual-Method Credential Recovery (For Both Login Access & Kill Switch Code)**
+   - If an authorized operator forgets their **Login ID**, **Login Password**, or **Kill Switch Authorization Code**, two independent verification channels are available from both the Login page and the Kill Switch Authorization modal:
+     1. **Method 1 — Associated Email Verification**: Verifies the registered recovery email (testing default: `harrypotterweasley41@gmail.com`, override via `OPERATOR_RECOVERY_EMAIL`), issues a single-use hashed 6-digit OTP (10-minute TTL, max 5 attempts), reveals the verified Login ID, and allows setting a new Login Password or Kill Switch Authorization Code. Sends real emails via `nodemailer` when `SMTP_HOST` / `SMTP_USER` / `SMTP_PASS` are configured (e.g., `smtp.gmail.com` port `587` with a Gmail App Password), or displays a Testing Mode Inbox Preview when SMTP is unset.
+     2. **Method 2 — Operator-Chosen Security Question (Selectable Bank, 1 at a Time)**: Authorized personnel choose 1 to 3 personal security questions from a bank of 8 standard options (or write custom questions) and set their own answers inside **Security → Recovery & Questions** (no unrequested default answers are pre-seeded). During recovery, the operator selects **one question at a time** from a dropdown to verify (answers are trimmed, lowercased, and hashed with salted `scrypt`).
 
 4. **Deterministic Policy Gateway & Entity Grounding (`src/backend/policy/guardrails.ts`)**
    - Every Gemini AI strategic decision is validated with Zod (`AIStrategicDecisionSchema`) and grounded against live world entities.

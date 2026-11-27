@@ -4,16 +4,18 @@ import type { RecoveryCompletionResponse } from '../shared/types';
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
 
 interface KillSwitchResetModalProps {
-  killReason: string;
-  activatedTick: number;
-  onConfirmReset: (authorizationCode: string) => Promise<void>;
+  action: 'engage' | 'reset';
+  killReason?: string;
+  activatedTick?: number;
+  onConfirmCode: (authorizationCode: string) => Promise<void>;
   onClose: () => void;
 }
 
 export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
+  action,
   killReason,
   activatedTick,
-  onConfirmReset,
+  onConfirmCode,
   onClose,
 }) => {
   const [mode, setMode] = useState<'authorize' | 'recover'>('authorize');
@@ -23,16 +25,18 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const isEngage = action === 'engage';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!code.trim()) {
-      setError('Authorization code is required.');
+      setError('Kill Switch authorization code is required.');
       return;
     }
     setError(null);
     setSubmitting(true);
     try {
-      await onConfirmReset(code.trim());
+      await onConfirmCode(code.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authorization code rejected.');
     } finally {
@@ -50,14 +54,14 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
       className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="kill-switch-reset-title"
+      aria-labelledby="kill-switch-auth-title"
     >
       <div className="w-full max-w-lg bg-[#0D1017] border border-red-800/80">
         <div className="px-5 py-3.5 bg-red-950/70 border-b border-red-800/70 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <OctagonAlert className="w-4 h-4 text-red-400 shrink-0" />
-            <h2 id="kill-switch-reset-title" className="text-sm font-semibold text-red-100">
-              Authorized Human Reset Required
+            <h2 id="kill-switch-auth-title" className="text-sm font-semibold text-red-100">
+              {isEngage ? 'Authorize Emergency Kill Switch' : 'Authorized Human Reset Required'}
             </h2>
           </div>
           <button
@@ -74,11 +78,27 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
           {mode === 'authorize' ? (
             <>
               <div className="p-3 bg-[#090B10] border border-[#1E2534] text-xs space-y-1">
-                <div className="text-slate-400">
-                  Emergency Kill Switch engaged at tick{' '}
-                  <span className="font-mono text-white">{activatedTick}</span>
-                </div>
-                <div className="text-red-200">{killReason}</div>
+                {isEngage ? (
+                  <>
+                    <div className="text-slate-300 font-medium">
+                      Confirm Emergency Stop Activation
+                    </div>
+                    <div className="text-slate-400 leading-relaxed">
+                      Enter the Kill Switch authorization code to immediately halt all autonomous
+                      agent cycles, freeze active units, and lock tool execution.
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="text-slate-400">
+                      Emergency Kill Switch engaged at tick{' '}
+                      <span className="font-mono text-white">{activatedTick ?? 0}</span>
+                    </div>
+                    <div className="text-red-200">
+                      {killReason ?? 'Emergency Kill Switch engaged'}
+                    </div>
+                  </>
+                )}
               </div>
 
               {notice && (
@@ -99,7 +119,7 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                     htmlFor="kill-switch-auth-code"
                     className="block text-xs font-medium text-slate-300 mb-1.5"
                   >
-                    Kill Switch Reset Authorization Code
+                    Kill Switch Authorization Code (Code Only)
                   </label>
                   <div className="relative">
                     <input
@@ -109,7 +129,7 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                       autoFocus
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
-                      placeholder="Enter human reset authorization code"
+                      placeholder="Enter authorization code"
                       className="w-full px-3.5 py-2.5 pr-10 text-sm font-mono bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-red-500"
                     />
                     <button
@@ -137,7 +157,11 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     <KeyRound className="w-3.5 h-3.5" />
-                    {submitting ? 'Verifying...' : 'Verify Code & Reset Mission'}
+                    {submitting
+                      ? 'Verifying...'
+                      : isEngage
+                        ? 'Verify Code & Engage Emergency Stop'
+                        : 'Verify Code & Reset Mission'}
                   </button>
                 </div>
               </form>
@@ -152,7 +176,7 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                   }}
                   className="text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer whitespace-nowrap"
                 >
-                  Recover via Email or Questions
+                  Recover via Email or Question
                 </button>
               </div>
             </>
@@ -162,7 +186,7 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
               lockTarget={true}
               onRecovered={handleRecovered}
               onBack={() => setMode('authorize')}
-              backLabel="Return to Reset Prompt"
+              backLabel="Return to Code Prompt"
             />
           )}
         </div>

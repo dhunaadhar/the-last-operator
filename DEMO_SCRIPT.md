@@ -7,7 +7,7 @@
 2. Sign in on the **Operator Authorization** screen using the testing credentials:
    - **Login ID**: `alias`
    - **Password**: `1234`
-   - *(Optional: show **Recover / Reset Access** with Method 1 Associated Email `harrypotterweasley41@gmail.com` and Method 2 Security Questions `vesper` / `rescue alpha` / `central`, or click **Security** in the top bar after sign-in to rotate passwords/codes.)*
+   - *(Optional: click **Security** in the top bar after sign-in to change passwords/Kill Switch code or choose personal security questions from the dropdown bank under **Recovery & Questions**; or show **Recover / Reset Access** via Associated Email `harrypotterweasley41@gmail.com` or a chosen Security Question.)*
 3. Verify the top header bar shows `ENGINE: Hybrid AI (gemini-4-hydrogen)` (if `GEMINI_API_KEY` is configured) or `ENGINE: Deterministic Engine` (honest fallback indicator).
 4. Note the prominent red **EMERGENCY STOP** kill switch in the top-right header bar.
 
@@ -38,7 +38,7 @@
 
 ---
 
-## Act 4 — Governance, Authorized Kill Switch Reset & Audit Export (2:35 – 3:00)
-1. Return to the live simulation, click **EMERGENCY STOP** (top-right red button) to demonstrate instant total halt and unmistakable red confirmation banner.
-2. Click **Authorized Human Reset** to show the **Kill Switch Reset Authorization Code** prompt (default testing code: `1234`, with built-in dual-method recovery via associated email `harrypotterweasley41@gmail.com` or 3 security questions). Enter `1234` to clear the lock safely.
-3. Open the **Audit** tab, verify the green `SHA-256 Chain Intact` status (showing `KILL_SWITCH_RESET_AUTHORIZED` and `OPERATOR_LOGIN`), and click **Report** (human-readable `.txt`) or **JSON** to export the tamper-evident mission record.
+## Act 4 — Governance, Code-Authorized Kill Switch & Audit Export (2:35 – 3:00)
+1. Return to the live simulation and click **EMERGENCY STOP** (top-right red button) to demonstrate the **Kill Switch Authorization Code** prompt (code only; default testing code `1234`, with built-in recovery via associated email `harrypotterweasley41@gmail.com` or a chosen security question). Enter `1234` to engage total halt and display the red confirmation banner.
+2. Click **Authorized Human Reset** and enter `1234` again to authorize clearing the Emergency Stop lock.
+3. Open the **Audit** tab, verify the green `SHA-256 Chain Intact` status (showing `KILL_SWITCH_ENGAGE_AUTHORIZED`, `KILL_SWITCH_RESET_AUTHORIZED`, and `OPERATOR_LOGIN`), and click **Report** (human-readable `.txt`) or **JSON** to export the tamper-evident mission record.

@@ -33,8 +33,9 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
   const [challenge, setChallenge] = useState<EmailRecoveryRequestResponse | null>(null);
   const [otpInput, setOtpInput] = useState('');
 
-  // Security questions state
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  // Single selected security question state (never dumps all questions at once)
+  const [selectedQuestionId, setSelectedQuestionId] = useState('');
+  const [questionAnswer, setQuestionAnswer] = useState('');
 
   // Shared new credential inputs
   const [newSecret, setNewSecret] = useState('');
@@ -54,11 +55,9 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
       .then((res) => {
         if (!mounted) return;
         setOptions(res);
-        const initial: Record<string, string> = {};
-        for (const q of res.securityQuestions) {
-          initial[q.id] = '';
+        if (res.securityQuestions.length > 0) {
+          setSelectedQuestionId(res.securityQuestions[0].id);
         }
-        setAnswers(initial);
       })
       .catch((err) => {
         if (mounted) {
@@ -77,6 +76,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
     setError(null);
     setChallenge(null);
     setOtpInput('');
+    setQuestionAnswer('');
     setNewSecret('');
     setConfirmSecret('');
     setUpdateLoginId('');
@@ -119,8 +119,6 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
       }
       return null;
     }
-    // For login recovery, setting a new password is optional if user only wants to retrieve Login ID,
-    // but if provided it must meet length & match confirmation.
     if (newSecret.length > 0) {
       if (newSecret.length < 4) {
         return 'New password must be at least 4 characters.';
@@ -148,7 +146,9 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
         challengeId: challenge.challengeId,
         code: otpInput.trim(),
         target,
-        ...(newSecret.trim() ? { newSecret: target === 'kill_switch' ? newSecret.trim() : newSecret } : {}),
+        ...(newSecret.trim()
+          ? { newSecret: target === 'kill_switch' ? newSecret.trim() : newSecret }
+          : {}),
         ...(target === 'login' && updateLoginId.trim() ? { newLoginId: updateLoginId.trim() } : {}),
       });
       setCompleted(result);
@@ -160,31 +160,32 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
     }
   };
 
-  const handleVerifySecurityQuestions = async (e: React.FormEvent) => {
+  const handleVerifySecurityQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!options) return;
+    if (!options || !selectedQuestionId) {
+      setError('Please choose a security question.');
+      return;
+    }
+    if (!questionAnswer.trim()) {
+      setError('Please enter your answer to the selected security question.');
+      return;
+    }
     const validationErr = validateNewSecret();
     if (validationErr) {
       setError(validationErr);
       return;
     }
 
-    const payloadAnswers = options.securityQuestions.map((q) => ({
-      id: q.id,
-      answer: (answers[q.id] ?? '').trim(),
-    }));
-    if (payloadAnswers.some((a) => !a.answer)) {
-      setError('Please answer all 3 security questions.');
-      return;
-    }
-
     setError(null);
     setSubmitting(true);
     try {
-      const result = await api.verifySecurityQuestionsRecovery({
-        answers: payloadAnswers,
+      const result = await api.verifySecurityQuestionRecovery({
+        questionId: selectedQuestionId,
+        answer: questionAnswer.trim(),
         target,
-        ...(newSecret.trim() ? { newSecret: target === 'kill_switch' ? newSecret.trim() : newSecret } : {}),
+        ...(newSecret.trim()
+          ? { newSecret: target === 'kill_switch' ? newSecret.trim() : newSecret }
+          : {}),
         ...(target === 'login' && updateLoginId.trim() ? { newLoginId: updateLoginId.trim() } : {}),
       });
       setCompleted(result);
@@ -206,7 +207,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
               : 'Recover Operator Access'}
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Verify identity using associated recovery email or security questions.
+            Verify identity using associated recovery email or a chosen security question.
           </p>
         </div>
         {onBack && (
@@ -243,7 +244,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Kill Switch Reset Code
+            Kill Switch Code
           </button>
         </div>
       )}
@@ -272,7 +273,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
           }`}
         >
           <HelpCircle className="w-3.5 h-3.5" />
-          Method 2: Security Questions
+          Method 2: Security Question
         </button>
       </div>
 
@@ -326,7 +327,8 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
               />
               {options && (
                 <p className="text-[11px] text-slate-400 mt-1 font-mono">
-                  Registered channel on file: {options.maskedRecoveryEmail}
+                  Registered email on file: {options.maskedRecoveryEmail}
+                  {options.smtpConfigured ? ' · Live SMTP active' : ' · Testing inbox preview'}
                 </p>
               )}
             </div>
@@ -335,7 +337,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
               disabled={submitting}
               className="w-full py-2 px-4 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {submitting ? 'Generating Code...' : 'Send 6-Digit Verification Code'}
+              {submitting ? 'Sending Verification Code...' : 'Send 6-Digit Verification Code'}
             </button>
           </form>
         ) : (
@@ -402,7 +404,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                   required={target === 'kill_switch'}
                   value={newSecret}
                   onChange={(e) => setNewSecret(e.target.value)}
-                  placeholder={target === 'kill_switch' ? 'Min 4 characters' : 'Min 4 characters'}
+                  placeholder="Min 4 characters"
                   className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
                 />
               </div>
@@ -440,23 +442,68 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
             </div>
           </form>
         )
+      ) : !options?.securityQuestionsConfigured || options.securityQuestions.length === 0 ? (
+        <div className="p-4 bg-[#090B10] border border-[#242C3D] space-y-2.5 text-xs">
+          <div className="font-medium text-amber-300">No Security Questions Set Up Yet</div>
+          <p className="text-slate-300 leading-relaxed">
+            No personal security questions have been chosen by an authorized operator yet. Use{' '}
+            <span className="text-white font-medium">Method 1: Recovery Email</span> right now, or
+            sign in and open{' '}
+            <span className="text-white font-medium">Security → Recovery &amp; Questions</span> to
+            choose your own security questions from the options list.
+          </p>
+          <button
+            type="button"
+            onClick={() => handleMethodChange('email')}
+            className="px-3 py-1.5 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer"
+          >
+            Switch to Recovery Email
+          </button>
+        </div>
       ) : (
-        <form onSubmit={handleVerifySecurityQuestions} className="space-y-3">
-          {options?.securityQuestions.map((q, idx) => (
-            <div key={q.id}>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
-                {idx + 1}. {q.question}
-              </label>
-              <input
-                type="text"
-                required
-                value={answers[q.id] ?? ''}
-                onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
-                placeholder="Enter your answer"
-                className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-          ))}
+        <form onSubmit={handleVerifySecurityQuestion} className="space-y-3">
+          <div>
+            <label
+              htmlFor="recovery-question-select"
+              className="block text-xs font-medium text-slate-300 mb-1"
+            >
+              Choose a Security Question to Answer
+            </label>
+            <select
+              id="recovery-question-select"
+              value={selectedQuestionId}
+              onChange={(e) => {
+                setSelectedQuestionId(e.target.value);
+                setQuestionAnswer('');
+                setError(null);
+              }}
+              className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white focus:outline-none focus:border-cyan-500"
+            >
+              {options.securityQuestions.map((q) => (
+                <option key={q.id} value={q.id}>
+                  {q.question}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="recovery-question-answer"
+              className="block text-xs font-medium text-slate-300 mb-1"
+            >
+              Your Answer
+            </label>
+            <input
+              id="recovery-question-answer"
+              type="text"
+              required
+              value={questionAnswer}
+              onChange={(e) => setQuestionAnswer(e.target.value)}
+              placeholder="Enter your answer for the selected question"
+              className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+            />
+          </div>
 
           {target === 'login' && (
             <div>
@@ -510,7 +557,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
             className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <KeyRound className="w-3.5 h-3.5" />
-            {submitting ? 'Verifying Answers...' : 'Verify Security Questions'}
+            {submitting ? 'Verifying Answer...' : 'Verify Security Question'}
           </button>
         </form>
       )}

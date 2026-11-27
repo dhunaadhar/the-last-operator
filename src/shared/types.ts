@@ -779,6 +779,8 @@ export interface OperatorProfile {
   maskedRecoveryEmail: string;
   recoveryEmail: string;
   securityQuestions: SecurityQuestionPrompt[];
+  securityQuestionsConfigured: boolean;
+  questionBank: string[];
   passwordUpdatedAt: string;
   killSwitchCodeUpdatedAt: string;
 }
@@ -792,6 +794,8 @@ export interface AuthSessionInfo {
 export interface RecoveryOptionsResponse {
   maskedRecoveryEmail: string;
   securityQuestions: SecurityQuestionPrompt[];
+  securityQuestionsConfigured: boolean;
+  questionBank: string[];
   smtpConfigured: boolean;
 }
 

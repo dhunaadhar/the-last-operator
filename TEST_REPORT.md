@@ -10,7 +10,7 @@ All results below were generated from actual command execution in this workspace
 | --- | --- | --- |
 | **TypeScript Type-Check** | `npm run lint` (`tsc --noEmit`) | **PASS (0 errors)** |
 | **Production Build** | `npm run build` | **PASS** |
-| **Automated Vitest Suite** | `npm test` (`vitest run`) | **PASS — 8/8 files, 34/34 tests passed (9.59s)** |
+| **Automated Vitest Suite** | `npm test` (`vitest run`) | **PASS — 8/8 files, 34/34 tests passed (8.19s)** |
 
 ### Vitest Suite Breakdown
 
@@ -19,7 +19,7 @@ All results below were generated from actual command execution in this workspace
 | `tests/simulation.test.ts` | 5/5 | Vesper 10-district/15-corridor graph, shortest-path safety, fuel/supply accounting, disruptions |
 | `tests/agent.test.ts` | 5/5 | OODA orchestration, priority ranking, recon verification, autonomous replanning, mission completion |
 | `tests/safety.test.ts` | 7/7 | Policy gateway enforcement, kill switch immutability, SHA-256 audit chain integrity, high-risk approval gate, schema rejection |
-| `tests/auth_and_kill_switch_auth.test.ts` | 5/5 | Operator Bearer auth enforcement (`alias` / `1234`), Kill Switch Reset Authorization Code (`1234`) & bypass rejection, previous-password/code rotation, Method 1 email OTP recovery (`harrypotterweasley41@gmail.com`), Method 2 security questions recovery & customization |
+| `tests/auth_and_kill_switch_auth.test.ts` | 5/5 | Operator Bearer auth enforcement (`alias` / `1234`), code-only Kill Switch authorization (`1234`) for BOTH engage & reset, previous-password/code rotation, Method 1 email OTP recovery (`harrypotterweasley41@gmail.com`), Method 2 selectable question bank & single-question verification |
 | `tests/demo_plan_collapses.test.ts` | 1/1 | End-to-end "The Plan Collapses" cascading recovery and verified completion |
 | `tests/ai_integration.test.ts` | 4/4 | AI priority/action authority, AI preferred alternative routing, hallucination/blocked-route rejection + feedback adaptation, timeout & malformed JSON fallback |
 | `tests/unknown_crisis.test.ts` | 3/3 | Seed reproducibility, strict hidden-event isolation (`WeakMap`), dynamic event mutation & autonomous replanning |

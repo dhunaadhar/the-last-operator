@@ -220,7 +220,7 @@ export const api = {
   updateSecuritySettings(params: {
     currentPassword: string;
     recoveryEmail?: string;
-    securityQuestions?: Array<{ id: string; question: string; answer?: string }>;
+    securityQuestions?: Array<{ id?: string; question: string; answer?: string }>;
   }): Promise<{ operator: OperatorProfile; message: string }> {
     return postJson('/api/auth/security-settings', params, true);
   },
@@ -247,8 +247,9 @@ export const api = {
     return postJson('/api/auth/recovery/email/verify', params, false);
   },
 
-  verifySecurityQuestionsRecovery(params: {
-    answers: Array<{ id: string; answer: string }>;
+  verifySecurityQuestionRecovery(params: {
+    questionId: string;
+    answer: string;
     target: RecoveryTarget;
     newSecret?: string;
     newLoginId?: string;
@@ -294,8 +295,11 @@ export const api = {
     });
   },
 
-  emergencyStop(reason?: string): Promise<WorldState> {
-    return postJson('/api/mission/emergency-stop', reason ? { reason } : {});
+  emergencyStop(authorizationCode: string, reason?: string): Promise<WorldState> {
+    return postJson('/api/mission/emergency-stop', {
+      authorizationCode,
+      ...(reason ? { reason } : {}),
+    });
   },
 
   setSpeed(speed: 1 | 2 | 4 | 8): Promise<WorldState> {
