@@ -1,0 +1,16 @@
+# Threat Model — THE LAST OPERATOR
+
+This document identifies operational, agentic, and software failure modes for an autonomous crisis-response simulation and maps each to concrete implemented mitigations.
+
+| Threat / Failure Mode | Impact | Implemented Mitigation |
+|---|---|---|
+| **AI Hallucination** | Model invents non-existent districts, units, routes, or claims an objective succeeded without evidence. | AI never mutates simulation state. Every action runs through deterministic `validateToolPolicy` (`src/backend/policy/guardrails.ts`) and `verify_objective` checks real environmental telemetry before marking completion. |
+| **Malformed AI Output** | Broken JSON or missing required fields crashes planning loop. | Gemini calls enforce `responseMimeType: "application/json"` with `responseSchema` and are strictly validated via `AIReasoningResponseSchema` (Zod). Malformed payloads are rejected and trigger deterministic fallback. |
+| **Tool Misuse / Unauthorized Action** | Agent dispatches disabled units, assigns incompatible unit types, or double-books active units. | Controlled Tool Gateway (`src/backend/tools/gateway.ts`) checks an explicit 19-tool allowlist, unit status, capability match, and single-task concurrency before any mutation. |
+| **Infinite Execution Loops / Stuck Agent** | Repeated dispatch failures waste cycles or hang the mission indefinitely. | Incident retry tracking, cooldowns, plan-change invalidation, and a universal 5-cycle `stuckCounter` detect unrecoverable states and terminate honestly into `MISSION_FAILED`. |
+| **Resource Exhaustion** | Vehicles strand mid-route or medical/engineering teams attempt operations without supplies. | Fuel reserve rules (`SAFETY_RESERVES`), pre-dispatch Dijkstra fuel/battery checks, and global/unit resource validation block unsafe dispatches. |
+| **Conflicting Intelligence** | Ground unit drives blindly into a flash-flooded bridge based on stale sensors. | Conflicting reports mark routes `uncertain` (`intelConfidence: 'conflicting'`). Ground units avoid unverified links while Aerial Recon Echo automatically dispatches to verify route conditions. |
+| **AI API Failure / Missing Key / Rate Limit** | Mission stalls when upstream LLM API is unavailable or unconfigured. | `aiAdvisor.ts` enforces minimum call cooldowns, exponential retry backoff, and seamless deterministic fallback with transparent `Deterministic Fallback` status reporting. |
+| **Kill Switch Bypass** | Autonomous loop or AI attempts to resume after human Emergency Stop. | `state.killSwitch.active` is checked synchronously inside both `validateToolPolicy` and `transitionAgentState`; all mutating tools and non-reset transitions are hard-rejected until explicit human Reset. |
+| **Audit Tampering / State Inconsistency** | Post-hoc edits to action history hide failures or policy rejections. | Every audit entry is SHA-256 hash-linked (`prevHash` → `hash`) via `src/backend/audit/hashChain.ts`. `verifyAuditChain` detects any modification to prior records. |
+| **API Secret Exposure & Input Abuse** | API key leaks to browser or malformed HTTP bodies crash server. | `GEMINI_API_KEY` is read strictly server-side via `process.env`; never sent to frontend or logged. All REST endpoints validate inputs with strict Zod schemas and cap JSON body size (`100kb`). |

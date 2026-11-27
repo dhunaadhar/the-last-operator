@@ -1,0 +1,8 @@
+{
+  "name": "The Last Operator",
+  "description": "Autonomous crisis command and mission recovery agent operating in a dynamic simulated emergency environment with real-time replanning, safety guardrails, and tamper-evident audit logging.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
