@@ -8,3 +8,4 @@ coverage/
 !.env.example
 server.js
 public/assets/aistudio/
+.data/

@@ -1,88 +1,123 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  AuthSessionInfo,
   CrisisDifficulty,
   DisruptionType,
   MissionMode,
   MissionReport,
+  OperatorProfile,
   ScenarioId,
   WorldState,
 } from './shared/types';
-import { api } from './services/api';
+import {
+  api,
+  ApiRequestError,
+  setUnauthorizedHandler,
+  subscribeToMissionEvents,
+} from './services/api';
 import { ActivityStream } from './components/ActivityStream';
 import { BenchmarkView } from './components/BenchmarkView';
 import { CityMap, type SelectedEntity } from './components/CityMap';
 import { ControlSidebar, type WorkspaceView } from './components/ControlSidebar';
 import { HeaderBar } from './components/HeaderBar';
+import { KillSwitchResetModal } from './components/KillSwitchResetModal';
+import { LoginPage } from './components/LoginPage';
 import { MissionReportModal } from './components/MissionReportModal';
 import { OperationsPanel } from './components/OperationsPanel';
+import { SecuritySettingsModal } from './components/SecuritySettingsModal';
 import { StressTestView } from './components/StressTestView';
 
+interface PendingKillResetRequest {
+  scenarioId?: ScenarioId;
+  options?: { seed?: number; difficulty?: CrisisDifficulty };
+  autoStartAfterReset?: boolean;
+}
+
 export function App() {
+  const [authSession, setAuthSession] = useState<AuthSessionInfo | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [state, setState] = useState<WorldState | null>(null);
   const [activeView, setActiveView] = useState<WorkspaceView>('simulation');
   const [selected, setSelected] = useState<SelectedEntity>(null);
   const [report, setReport] = useState<MissionReport | null>(null);
   const [connectionLost, setConnectionLost] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
+  const [pendingKillReset, setPendingKillReset] = useState<PendingKillResetRequest | null>(null);
   const lastAutoReportMissionRef = useRef<string | null>(null);
 
+  // Register global 401 handler so expired/revoked sessions immediately return to LoginPage
   useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthSession(null);
+      setState(null);
+      setSecurityModalOpen(false);
+      setPendingKillReset(null);
+      setSessionNotice('Session locked or expired. Please sign in to continue.');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  // Connect to state + authenticated SSE stream only after operator signs in
+  useEffect(() => {
+    if (!authSession) return;
     let active = true;
 
     api
       .getState()
       .then((initial) => {
-        if (active) setState(initial);
+        if (active) {
+          setState(initial);
+          setConnectionLost(false);
+        }
       })
       .catch(() => {
         if (active) setConnectionLost(true);
       });
 
-    const es = new EventSource('/api/events');
-    es.onmessage = (evt) => {
-      try {
-        const parsed = JSON.parse(evt.data) as WorldState;
-        if (active) {
-          setState(parsed);
-          setConnectionLost(false);
-          if (
-            parsed.missionReport &&
-            (parsed.agentState === 'MISSION_COMPLETE' || parsed.agentState === 'MISSION_FAILED') &&
-            lastAutoReportMissionRef.current !== `${parsed.missionId}-${parsed.tick}`
-          ) {
-            lastAutoReportMissionRef.current = `${parsed.missionId}-${parsed.tick}`;
-            setReport(parsed.missionReport);
-          }
+    const unsubscribe = subscribeToMissionEvents(
+      (parsed) => {
+        if (!active) return;
+        setState(parsed);
+        setConnectionLost(false);
+        if (
+          parsed.missionReport &&
+          (parsed.agentState === 'MISSION_COMPLETE' || parsed.agentState === 'MISSION_FAILED') &&
+          lastAutoReportMissionRef.current !== `${parsed.missionId}-${parsed.tick}`
+        ) {
+          lastAutoReportMissionRef.current = `${parsed.missionId}-${parsed.tick}`;
+          setReport(parsed.missionReport);
         }
-      } catch {
-        // Ignore malformed frame
+      },
+      (connected) => {
+        if (active) setConnectionLost(!connected);
       }
-    };
-    es.onerror = () => {
-      if (active) setConnectionLost(true);
-    };
-
-    const fallbackPoll = setInterval(() => {
-      if (es.readyState !== EventSource.OPEN) {
-        api
-          .getState()
-          .then((fresh) => {
-            if (active) {
-              setState(fresh);
-              setConnectionLost(false);
-            }
-          })
-          .catch(() => {
-            if (active) setConnectionLost(true);
-          });
-      }
-    }, 2500);
+    );
 
     return () => {
       active = false;
-      es.close();
-      clearInterval(fallbackPoll);
+      unsubscribe();
     };
+  }, [authSession]);
+
+  const handleAuthenticated = useCallback((session: AuthSessionInfo) => {
+    setSessionNotice(null);
+    setErrorBanner(null);
+    setAuthSession(session);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await api.logout();
+    setAuthSession(null);
+    setState(null);
+    setReport(null);
+    setSecurityModalOpen(false);
+    setPendingKillReset(null);
+    setSessionNotice('Signed out. Command Center console is now locked.');
+  }, []);
+
+  const handleOperatorUpdated = useCallback((operator: OperatorProfile) => {
+    setAuthSession((prev) => (prev ? { ...prev, operator } : prev));
   }, []);
 
   const runAction = useCallback(async (fn: () => Promise<WorldState>) => {
@@ -91,17 +126,29 @@ export function App() {
       const next = await fn();
       setState(next);
     } catch (err) {
+      if (err instanceof ApiRequestError && err.code === 'KILL_SWITCH_AUTH_REQUIRED') {
+        setPendingKillReset({});
+        return;
+      }
       setErrorBanner(err instanceof Error ? err.message : 'Operation failed');
     }
   }, []);
 
   const handleStart = useCallback(() => {
+    if (state?.killSwitch.active) {
+      setPendingKillReset({ autoStartAfterReset: true });
+      return;
+    }
     setActiveView('simulation');
     void runAction(() => api.startMission());
-  }, [runAction]);
+  }, [runAction, state?.killSwitch.active]);
 
   const handleStartScenario = useCallback(
     (scenarioId: ScenarioId, options?: { seed?: number; difficulty?: CrisisDifficulty }) => {
+      if (state?.killSwitch.active) {
+        setPendingKillReset({ scenarioId, options, autoStartAfterReset: true });
+        return;
+      }
       setReport(null);
       setActiveView('simulation');
       lastAutoReportMissionRef.current = null;
@@ -110,7 +157,7 @@ export function App() {
         return api.startMission(scenarioId, options);
       });
     },
-    [runAction]
+    [runAction, state?.killSwitch.active]
   );
 
   const handlePause = useCallback(() => {
@@ -127,14 +174,42 @@ export function App() {
   }, [runAction]);
 
   const handleReset = useCallback(() => {
+    if (state?.killSwitch.active) {
+      setPendingKillReset({});
+      return;
+    }
     setReport(null);
     lastAutoReportMissionRef.current = null;
     void runAction(() => api.resetMission());
-  }, [runAction]);
+  }, [runAction, state?.killSwitch.active]);
+
+  const handleConfirmKillSwitchReset = useCallback(
+    async (authorizationCode: string) => {
+      const req = pendingKillReset ?? {};
+      const next = await api.resetMission(req.scenarioId, req.options, authorizationCode);
+      setReport(null);
+      lastAutoReportMissionRef.current = null;
+      setPendingKillReset(null);
+      setErrorBanner(null);
+
+      if (req.autoStartAfterReset) {
+        setActiveView('simulation');
+        const started = await api.startMission(req.scenarioId, req.options);
+        setState(started);
+      } else {
+        setState(next);
+      }
+    },
+    [pendingKillReset]
+  );
 
   const handleEmergencyStop = useCallback(() => {
-    void runAction(() => api.emergencyStop('Human Commander triggered Emergency Kill Switch'));
-  }, [runAction]);
+    void runAction(() =>
+      api.emergencyStop(
+        `Operator (${authSession?.operator.loginId ?? 'authorized'}) triggered Emergency Kill Switch`
+      )
+    );
+  }, [runAction, authSession?.operator.loginId]);
 
   const handleSetSpeed = useCallback(
     (speed: 1 | 2 | 4 | 8) => {
@@ -238,6 +313,12 @@ export function App() {
     }
   }, [state?.missionId]);
 
+  if (!authSession) {
+    return (
+      <LoginPage onAuthenticated={handleAuthenticated} sessionNotice={sessionNotice} />
+    );
+  }
+
   if (!state) {
     return (
       <div className="h-screen w-screen bg-[#090B10] text-slate-300 flex flex-col items-center justify-center gap-3 font-mono text-xs">
@@ -251,6 +332,7 @@ export function App() {
     <div className="h-screen w-screen flex flex-col bg-[#090B10] text-slate-100 overflow-hidden">
       <HeaderBar
         state={state}
+        operatorLoginId={authSession.operator.loginId}
         connectionLost={connectionLost}
         onStart={handleStart}
         onPause={handlePause}
@@ -259,6 +341,8 @@ export function App() {
         onReset={handleReset}
         onEmergencyStop={handleEmergencyStop}
         onOpenReport={handleOpenReport}
+        onOpenSecurity={() => setSecurityModalOpen(true)}
+        onLogout={() => void handleLogout()}
       />
 
       {errorBanner && (
@@ -323,6 +407,23 @@ export function App() {
 
       {report && (
         <MissionReportModal report={report} onClose={() => setReport(null)} />
+      )}
+
+      {pendingKillReset && state.killSwitch.active && (
+        <KillSwitchResetModal
+          killReason={state.killSwitch.reason ?? 'Emergency Kill Switch engaged'}
+          activatedTick={state.killSwitch.activatedAtTick ?? state.tick}
+          onConfirmReset={handleConfirmKillSwitchReset}
+          onClose={() => setPendingKillReset(null)}
+        />
+      )}
+
+      {securityModalOpen && (
+        <SecuritySettingsModal
+          operator={authSession.operator}
+          onOperatorUpdated={handleOperatorUpdated}
+          onClose={() => setSecurityModalOpen(false)}
+        />
       )}
     </div>
   );

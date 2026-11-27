@@ -1,47 +1,44 @@
-# 3-Minute Live Hackathon Demo Script — THE LAST OPERATOR
+# DEMO_SCRIPT.md — 3-Minute Live Hackathon Demo Script
 
-**Tagline:** *When the plan fails, the mission doesn't.*
+> **Tagline**: *WHEN THE PLAN FAILS, THE MISSION DOESN'T.*
 
----
-
-## 0:00 – 0:30 | First Impression & Problem Framing
-
-1. Open THE LAST OPERATOR directly to the live **Vesper Command Center** (no login screen, no empty landing page).
-2. Point out the immediate operational state:
-   - **10 connected districts**, **15 named corridors**, **5 operational units**, and live resource reserves.
-   - **Explicit 12-state Agent Loop** (`OBSERVING → ASSESSING → PLANNING → EXECUTING → VERIFYING → REPLANNING → RECOVERING`) across the top of the map.
-   - Honest **Simulation Only** boundary and real-time **AI Engine Status** (`Gemini Hybrid` or `Deterministic Fallback`).
-
-> *"Most AI agents look smart when everything goes right—and collapse the second reality changes. THE LAST OPERATOR is an autonomous crisis command agent built around one principle: when the plan fails, the mission doesn't."*
+## Pre-Demo Check (15 seconds)
+1. Open the app at `http://localhost:3000`.
+2. Sign in on the **Operator Authorization** screen using the testing credentials:
+   - **Login ID**: `alias`
+   - **Password**: `1234`
+   - *(Optional: show **Recover / Reset Access** with Method 1 Associated Email `harrypotterweasley41@gmail.com` and Method 2 Security Questions `vesper` / `rescue alpha` / `central`, or click **Security** in the top bar after sign-in to rotate passwords/codes.)*
+3. Verify the top header bar shows `ENGINE: Hybrid AI (gemini-4-hydrogen)` (if `GEMINI_API_KEY` is configured) or `ENGINE: Deterministic Engine` (honest fallback indicator).
+4. Note the prominent red **EMERGENCY STOP** kill switch in the top-right header bar.
 
 ---
 
-## 0:30 – 1:30 | Live Launch: THE PLAN COLLAPSES
-
-1. Click **The Plan Collapses** in the left **Mission Scenario** panel (set speed to `2×` for crisp pacing).
-2. **Stage 1 (`T+00:02`):** Watch the agent synthesize **Plan v1** and dispatch Rescue Unit Alpha along `R03` toward Riverside, Engineering Delta toward North Hospital, and Logistics Charlie with medical supplies. Notice units actually move smoothly along route edges and consume fuel—no teleporting.
-3. **Stage 2 (`T+00:06` — Road Collapse):** Route `R03` collapses mid-transit (`✖ R03` turns crimson).
-   - Point to the **Activity Stream** and **Threats & Recovery** tab: Rescue Unit Alpha halts safely, logs **Recovery Event #01**, invalidates Plan v1, computes the western detour (`R08 → R06 → R05`), and immediately redirects Alpha without human intervention.
-4. **Stage 3 (`T+00:14` — Hospital Power Crisis):** North Hospital backup power plunges to `18%`.
-   - Open **Plan → Decision Explanations**: show how priorities recalculate immediately and explain the exact evidence-based trade-off.
-5. **Stage 4 (`T+00:22` — Conflicting Intelligence):** Route `R04` receives conflicting flood reports (`? R04` turns amber).
-   - Show the agent refusing to gamble a ground unit on unverified telemetry—**Aerial Recon Echo** deploys automatically to verify the route while ground units reroute safely.
+## Act 1 — Live Cascading Failure & Recovery (0:00 – 1:10)
+1. Click **The Plan Collapses** in the left sidebar (auto-resets & starts the mission).
+2. Set simulation speed to **2×** (or click **Next Event** in the top bar for instant demo pacing).
+3. Point out the **Live Autonomy Pipeline** and **Decision Impact Pipeline** (`PROPOSAL → POLICY → VERIFY`) in the right **Plan & AI** tab.
+4. Watch as **R03 South Embankment** collapses mid-transit, halting Rescue Unit Alpha:
+   - Open the **Recovery** tab on the right: show `Failure → Diagnosis → Replanning → Recovery → Verification` with classified failure reason and safe detour routing (`R08 → R06 → R05`).
+   - Show North Hospital backup power dropping and conflicting intel triggering Aerial Recon Echo before ground vehicles commit.
 
 ---
 
-## 1:30 – 2:20 | Human Command, Chaos Injection & Verification
-
-1. Click a **Quick Directive** in the left sidebar (e.g., **Preserve fuel** or **Prioritize the hospital**) or switch to **Crisis Mode** to show live plan adaptation while safety guardrails remain intact.
-2. Inject a manual disruption (**Expand Flood** or **Disable Unit**) to prove nothing is prerecorded—the agent immediately observes the mutation, replans, and logs the recovery.
-3. Click **Scoreboard** to show transparent, telemetry-computed metrics (no fabricated confidence scores) and **Verified** badges only after real environmental checks succeed.
+## Act 2 — Unseen Dynamic Crisis & Information Isolation (1:10 – 1:50)
+1. In the left sidebar under **Unknown Crisis**, pick **Severe**, click the shuffle button to generate a brand-new unseen seed, and start.
+2. Explain that all future disruptions live in a private `WeakMap` outside `WorldState` — the agent has **zero** lookahead and discovers events only when they strike.
+3. Click **Next Event** once or twice to demonstrate live autonomous replanning on an unseen seed, and click **Copy** to show exact seed reproducibility.
 
 ---
 
-## 2:20 – 3:00 | Responsible Autonomy: Kill Switch, Audit Chain & Report
+## Act 3 — Quantitative Proof: Baseline Benchmark & Stress Suite (1:50 – 2:35)
+1. Click **Benchmark (vs. Baseline)** in the left sidebar.
+2. Select **10** (or **25**) runs at **Severe** or **Extreme** difficulty and click **Run Benchmark** (completes in `<1 second`).
+3. Highlight the real side-by-side table: identical cloned seeds, honest win/loss/tie record, higher mission score, and dramatically higher mission success rate with `0` invalid gateway dispatches.
+4. Click **Stress Test (24 Edge Cases)** and click **Run Stress Suite** (`~0.3s`): show **24/24 PASS** including hallucinated AI rejection + adaptation, AI timeout fallback, anti-oscillation guard, impossible mission safe-stop, and mid-action kill switch verification.
 
-1. Click the crimson **EMERGENCY STOP** button in the top right.
-   - Point out the immediate safe-stop banner, halted units, locked state machine (`EMERGENCY_STOPPED`), and that AI/planner transitions cannot bypass the kill switch.
-2. Open the **Audit** tab to show the **SHA-256 Chain Intact** tamper-evident event ledger and click **Export JSON**.
-3. Open **Report** to show the complete **End-of-Mission After-Action Report** generated strictly from live simulation data.
+---
 
-> *"Real autonomy isn't just acting—it's knowing when your plan broke, adapting safely under constraints, verifying the result, and always keeping a human kill switch in charge."*
+## Act 4 — Governance, Authorized Kill Switch Reset & Audit Export (2:35 – 3:00)
+1. Return to the live simulation, click **EMERGENCY STOP** (top-right red button) to demonstrate instant total halt and unmistakable red confirmation banner.
+2. Click **Authorized Human Reset** to show the **Kill Switch Reset Authorization Code** prompt (default testing code: `1234`, with built-in dual-method recovery via associated email `harrypotterweasley41@gmail.com` or 3 security questions). Enter `1234` to clear the lock safely.
+3. Open the **Audit** tab, verify the green `SHA-256 Chain Intact` status (showing `KILL_SWITCH_RESET_AUTHORIZED` and `OPERATOR_LOGIN`), and click **Report** (human-readable `.txt`) or **JSON** to export the tamper-evident mission record.

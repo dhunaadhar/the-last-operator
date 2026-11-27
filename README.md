@@ -1,101 +1,90 @@
 # THE LAST OPERATOR
 
-**When the plan fails, the mission doesn't.**
+> **WHEN THE PLAN FAILS, THE MISSION DOESN'T.**
 
-THE LAST OPERATOR is an interactive autonomous crisis-command and mission-recovery agent operating inside a deterministic simulated emergency environment (the fictional city of Vesper). Unlike a chatbot or static dashboard, the agent executes a live `OBSERVE → ASSESS → PLAN → ACT → VERIFY → REPLAN` control loop through a policy-gated tool gateway, adapts when routes collapse or infrastructure degrades, recovers from operational failures, verifies outcomes from environmental evidence, and preserves a tamper-evident SHA-256 hash-linked audit trail.
+**Live Published App:** [https://the-last-operator.ai.studio](https://the-last-operator.ai.studio)
 
-> **Simulation Boundary Notice:** This project is strictly a self-contained simulation of a fictional city (Vesper). It does not interface with real emergency services, dispatch real units, or control real infrastructure.
-
----
-
-## Core Capabilities
-
-- **Interactive Tactical Map of Vesper:** 10 connected districts, 15 corridors, expanding flood zones, live infrastructure health, blocked roads, conflicting intelligence markers, and 5 smoothly moving non-teleporting operational units (`ALPHA-1` Rescue, `BRAVO-2` Medical, `CHARLIE-3` Logistics, `DELTA-4` Engineering, `ECHO-5` Aerial Recon).
-- **Hybrid Autonomous Architecture:** Deterministic policy & routing engine handles resource validation, route feasibility, fuel reserves, safety constraints, and evidence-based verification. Server-side Gemini API (`gemini-4-hydrogen` via `@google/genai`) provides strategic reasoning and trade-off summaries at key inflection points, with automatic transparent fallback to deterministic mode if unavailable.
-- **Autonomous Replanning & Failure Recovery:** Live disruption injection (9 disruption triggers + automated **Chaos Injection**) breaks active plans mid-flight. The agent detects route collapse, halts affected units, records structured Recovery Events, evaluates detours or recon verification, reassigns units, and resumes execution.
-- **Three Operational Modes:** `Autonomous`, `Command` (human strategic directives incorporated without violating safety constraints), and `Crisis` (defers low-priority work to protect critical life-safety objectives).
-- **Responsible Autonomy & Kill Switch:** Prominent **EMERGENCY STOP** button immediately halts all autonomous execution, places units in safe-stop, locks out AI and planner transitions, and requires explicit human reset. Optional human-in-the-loop approval gate for high-risk dispatches.
-- **Tamper-Evident Audit Trail & End-of-Mission Report:** SHA-256 hash-linked event records with integrity verification, JSON export, Mission Replay scrubber, and computed End-of-Mission After-Action Reports.
+**THE LAST OPERATOR** is an autonomous crisis-response simulation agent built for the **Agentware 72-Hour Hackathon (Hackathon Raptors)**. It operates inside the simulated coastal city of **Vesper** (10 districts, 15 corridors, 5 specialized response units, depleting reserves, and cascading disruptions), combining **Gemini AI strategic decision-making** with a **Deterministic Policy Gateway**, evidence-based outcome verification, tamper-evident SHA-256 auditing, and an absolute Emergency Kill Switch.
 
 ---
 
-## Tech Stack
+## Key Capabilities
 
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
-- **Backend:** Node.js, Express, TypeScript (`tsx`), Zod validation, Server-Sent Events (`/api/events`)
-- **AI Layer:** `@google/genai` (`gemini-4-hydrogen`, server-side only, structured JSON schema)
-- **Testing:** Vitest (18 unit, safety, agent, and end-to-end tests)
+### 1. Hybrid AI Strategic Autonomy + Deterministic Policy Gateway
+Gemini (`gemini-4-hydrogen`) is no longer a passive commentator — it receives a structured world observation snapshot and proposes concrete operational decisions (`AIStrategicDecision` JSON schema): priority overrides, unit assignments, preferred/avoided corridors, objective deferrals, trade-offs, and fallback plans.
+
+Every AI proposal passes through the **Deterministic Policy Gateway**:
+- **Entity Grounding**: Rejects any hallucinated unit, incident, route, or district ID.
+- **Safety & Feasibility Verification**: Enforces unit capability matching, resource reserves, blocked/flooded/unverified corridor restrictions, and dependency ordering.
+- **Rejection-Feedback Adaptation Loop**: When the Policy Gateway rejects an unsafe or infeasible AI proposal (e.g., driving onto an unverified or blocked route), the rejection reason feeds immediately into safe adaptation (deploying Aerial Recon Echo, computing a safe detour corridor, or substituting a capable idle unit).
+- **Honest Attribution & Fallback**: Every decision trace in the UI and audit log is explicitly attributed (`GEMINI AI`, `ADAPTED`, or `DETERMINISTIC`). On API timeout, rate limit, missing key, or invalid JSON, the agent transparently logs `AI_FALLBACK_TRIGGERED` and continues safely via the deterministic engine.
+
+### 2. Mission & Evaluation Modes
+- **Operation: Blackout** — Default 5-emergency blackout crisis with degrading North Hospital backup power, blocked corridors, and expanding Riverside flooding.
+- **The Plan Collapses** — Live demonstration scenario featuring cascading road collapse, ICU power crisis, and conflicting route intelligence requiring live recovery and replanning.
+- **Unknown Crisis Mode** — Seeded procedural crisis generator (`standard`, `severe`, `extreme` difficulties, 13 dynamic event types, simultaneous events) with **strict information isolation**: future events are stored in a private `WeakMap` inaccessible to the agent observation engine, planner, or serialized `WorldState`.
+- **Comparative Benchmark Dashboard** — Evaluates **THE LAST OPERATOR** head-to-head against a competent greedy baseline agent across 1, 5, 10, 25, or 50 identical cloned Unknown Crisis seeds with isolated state and honest win/loss/tie reporting.
+- **Automated 24-Case Stress-Test Suite** — Runs 18 adversarial edge cases (blocked routes, conflicting intel, disabled units, depleted reserves, impossible missions, mid-action kill switch, hallucinated AI proposals, timeouts, malformed JSON, unsafe directives, plan oscillation, tight clocks) plus 6 seeded variation sweeps.
+
+### 3. Verified Quantitative Results (Executed, Non-Fabricated)
+Across **75 isolated twin Unknown Crisis runs** (25 seeds each at `standard`, `severe`, and `extreme` difficulty; see [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md)):
+
+| Difficulty (25 Seeds Each) | Operator Score | Baseline Score | Operator Success Rate | Baseline Success Rate | Record (W/L/T) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **Standard** (`seed 202601+`) | **94.9** | 92.5 | **96.0%** | 80.0% | 7W / 0L / 18T |
+| **Severe** (`seed 302601+`) | **90.2** | 87.0 | **64.0%** | 44.0% | 10W / 2L / 13T |
+| **Extreme** (`seed 402601+`) | **85.4** | 80.6 | **52.0%** | 24.0% | 13W / 3L / 9T |
+
+Automated Verification Suite (see [`TEST_REPORT.md`](./TEST_REPORT.md)):
+- **Vitest Suite**: **8/8 test files passed, 34/34 tests passed** (`npm test`)
+- **Robustness Stress Suite**: **24/24 cases passed (100%)**, 100% recovery success rate, Kill Switch verified (`0` post-halt operations)
+- **TypeScript & Build**: `npm run lint` (`tsc --noEmit`) **0 errors**, `npm run build` **clean**
+
+### 4. Operator Authorization, Kill Switch Reset Code & Dual-Method Recovery
+- **Command Authorization Gate (`LoginPage`)**: All operational API routes and live SSE telemetry streams require a verified `Authorization: Bearer` session token (held strictly in memory; passwords hashed server-side via salted `scrypt`).
+- **Authorized Kill Switch Human Reset (`KillSwitchResetModal`)**: Clearing an engaged `EMERGENCY STOP` lock requires entering the **Kill Switch Reset Authorization Code**; unauthorized reset attempts are rejected (`403`) and logged in the SHA-256 audit chain.
+- **Authorized Credential Rotation (`SecuritySettingsModal`)**: Signed-in personnel can change their Login Password (by verifying the **previous password**), change the Kill Switch Reset Authorization Code (by verifying the **previous code**), and customize the recovery email and 3 security questions.
+- **Dual-Method Recovery (Login ID/Password & Kill Switch Code)**:
+  1. **Associated Email Verification** (single-use hashed 6-digit OTP; testing email: `harrypotterweasley41@gmail.com`, real SMTP when `SMTP_HOST` is configured, testing inbox preview in sandbox mode).
+  2. **3 Security Questions Challenge** (salted `scrypt` hashed answers).
+
+| Testing Default Setting | Value | Environment Override |
+| --- | --- | --- |
+| **Login ID** | `alias` | `OPERATOR_LOGIN_ID` |
+| **Login Password** | `1234` | `OPERATOR_PASSWORD` |
+| **Kill Switch Reset Authorization Code** | `1234` | `OPERATOR_KILL_SWITCH_CODE` |
+| **Associated Recovery Email** | `harrypotterweasley41@gmail.com` | `OPERATOR_RECOVERY_EMAIL` |
+| **Security Q1** (`Primary crisis city codename?`) | `vesper` | `OPERATOR_SEC_Q1` / `OPERATOR_SEC_A1` |
+| **Security Q2** (`Primary emergency rescue unit?`) | `rescue alpha` | `OPERATOR_SEC_Q2` / `OPERATOR_SEC_A2` |
+| **Security Q3** (`Primary hospital district in Vesper?`) | `central` | `OPERATOR_SEC_Q3` / `OPERATOR_SEC_A3` |
 
 ---
 
-## Running Locally
+## Quick Start
 
 ```bash
 npm install
-cp .env.example .env
-# Optional: set GEMINI_API_KEY in .env for Gemini hybrid strategic reasoning
-# (If omitted, the deterministic planning engine runs automatically and transparently.)
+# Optional: set GEMINI_API_KEY in your environment for Hybrid Gemini AI mode
+# Optional: override OPERATOR_* and SMTP_* variables from .env.example before production deployment
 npm run dev
 ```
 
-Open `http://localhost:3000`.
+Open `http://localhost:3000` and sign in with Login ID `alias` and Password `1234` (testing defaults).
 
-### Production Build & Deployment
-
-```bash
-npm run build
-NODE_ENV=production npm start
-```
-
-Health check endpoint:
-
-```http
-GET /health
-```
-
-Returns:
-
-```json
-{
-  "status": "healthy",
-  "simulation": "available",
-  "agent": "available"
-}
-```
-
----
-
-## Live Demo: THE PLAN COLLAPSES
-
-1. Open the application (defaults to **Operation: Blackout** ready to launch).
-2. Click **The Plan Collapses** in the left **Mission Scenario** panel (or press **Start Mission**).
-3. Watch the agent plan and dispatch units across Vesper.
-4. At `T+00:06`, Route `R03` collapses mid-transit — Rescue Unit Alpha halts, logs **Recovery Event #01**, replans around the western bypass (`R08 → R06 → R05`), and resumes evacuation.
-5. At `T+00:14`, North Hospital backup power plunges to `18%` — priorities recalculate immediately.
-6. At `T+00:22`, conflicting flood intelligence strikes Route `R04` — Aerial Recon Echo deploys to verify route safety while ground units avoid unverified hazards.
-7. Upon objective verification, inspect the **End-of-Mission Report** and **SHA-256 Audit Trail**.
-
-See `DEMO_SCRIPT.md` for the full 3-minute presentation script.
-
----
-
-## Testing
-
-```bash
-npm test
-npm run lint
-npm run build
-```
-
-See `TEST_REPORT.md` for actual executed test outputs.
+### Scripts
+- `npm run dev` — Run Express backend + Vite middleware on port `3000`
+- `npm run build` — Production Vite bundle
+- `npm run lint` — TypeScript strict type-check (`tsc --noEmit`)
+- `npm test` — Run all automated Vitest tests (simulation, agent, safety, auth & kill-switch authorization, AI integration, Unknown Crisis, benchmark, and 24-case stress suite)
 
 ---
 
 ## Documentation Index
-
-- `AGENT.md` — Agent state machine, OODA loop, priority model, tool gateway, and AI fallback
-- `SAFETY.md` — Safety guardrails, kill switch invariant, permissions, and responsible autonomy boundaries
-- `ARCHITECTURE.md` — System diagram, module boundaries, and data flow
-- `THREAT_MODEL.md` — Threat classes and engineering mitigations
-- `DEMO_SCRIPT.md` — 3-minute live hackathon demonstration script
-- `TEST_REPORT.md` — Executed test commands and observed results
+- [`AGENT.md`](./AGENT.md) — Agent cognitive loop, Hybrid AI schema, policy validation, recovery & anti-oscillation mechanics
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — System architecture, information isolation (`WeakMap`), API surface, and UI panels
+- [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md) — Real executed 75-run comparative benchmark results & statistical methodology
+- [`TEST_REPORT.md`](./TEST_REPORT.md) — Real executed Vitest and 24-case adversarial stress-test results
+- [`SAFETY.md`](./SAFETY.md) — Safety invariants, Policy Gateway rules, Emergency Kill Switch, and human approval gate
+- [`THREAT_MODEL.md`](./THREAT_MODEL.md) — Prompt injection, hallucination, loop, resource exhaustion, and failure threat mitigations
+- [`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md) — Step-by-step live hackathon demo script with Demo Resilience (`Next Event`) workflow
+- [`CHANGELOG.md`](./CHANGELOG.md) — Full engineering upgrade log

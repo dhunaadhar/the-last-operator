@@ -140,15 +140,15 @@ export class MissionController {
   }
 
   public start(scenarioId?: ScenarioId, options?: ScenarioLaunchOptions): WorldState {
+    if (this.state.killSwitch.active) {
+      return this.state; // Kill switch cannot be bypassed by start or scenario switch — requires authorized human reset!
+    }
     const wantsNewSeedOrDiff =
       Boolean(options?.seed && options.seed !== this.state.seed) ||
       Boolean(options?.difficulty && options.difficulty !== this.state.difficulty);
 
     if ((scenarioId && scenarioId !== this.state.scenarioId) || wantsNewSeedOrDiff) {
       this.reset(scenarioId ?? this.state.scenarioId, options);
-    }
-    if (this.state.killSwitch.active) {
-      return this.state; // Kill switch cannot be bypassed by start — requires explicit reset!
     }
     if (
       this.state.agentState === 'MISSION_COMPLETE' ||
@@ -342,7 +342,50 @@ export class MissionController {
     return this.state;
   }
 
-  public reset(scenarioId?: ScenarioId, options?: ScenarioLaunchOptions): WorldState {
+  public recordSecurityEvent(params: {
+    eventType: string;
+    observation: string;
+    decision: string;
+    action: string;
+    target: string;
+    actor: string;
+    result: 'success' | 'failed' | 'rejected' | 'blocked' | 'recorded';
+    verification: string;
+    severity?: 'info' | 'warning' | 'critical' | 'success';
+    activityMessage?: string;
+  }) {
+    appendAuditRecord(this.state.auditLog, {
+      simTick: this.state.tick,
+      agentCycle: this.state.agentCycle,
+      eventType: params.eventType,
+      observation: params.observation,
+      decision: params.decision,
+      action: params.action,
+      target: params.target,
+      assignedUnit: params.actor,
+      resourcesBefore: this.state.resources,
+      resourcesAfter: this.state.resources,
+      result: params.result,
+      verification: params.verification,
+      planVersion: this.state.currentPlan.version,
+    });
+    if (params.activityMessage) {
+      pushActivity(this.state, {
+        category: 'safety',
+        severity: params.severity ?? 'info',
+        code: params.eventType,
+        message: params.activityMessage,
+      });
+      this.broadcast();
+    }
+  }
+
+  public reset(
+    scenarioId?: ScenarioId,
+    options?: ScenarioLaunchOptions,
+    meta?: { authorizedBy?: string; clearedKillSwitch?: boolean }
+  ): WorldState {
+    const wasKilled = this.state.killSwitch.active;
     this.clearTimer();
     this.cycleInFlight = false;
     const targetScenario = scenarioId ?? this.state.scenarioId;
@@ -354,6 +397,22 @@ export class MissionController {
           }
         : {};
     this.state = createInitialWorldState(targetScenario, isAIConfigured(), resolvedOptions);
+    if (wasKilled || meta?.clearedKillSwitch) {
+      const actor = meta?.authorizedBy ?? 'AUTHORIZED_OPERATOR';
+      this.recordSecurityEvent({
+        eventType: 'KILL_SWITCH_RESET_AUTHORIZED',
+        observation: `Authorized operator (${actor}) verified Kill Switch Reset Authorization Code.`,
+        decision: 'Clear Emergency Kill Switch lock and initialize clean mission state',
+        action: 'authorized_human_reset',
+        target: this.state.missionId,
+        actor,
+        result: 'success',
+        verification: 'Kill switch lock cleared with verified authorization code',
+        severity: 'success',
+        activityMessage: `Emergency Kill Switch cleared via verified Human Reset Authorization Code by ${actor}.`,
+      });
+      return this.state;
+    }
     this.broadcast();
     return this.state;
   }

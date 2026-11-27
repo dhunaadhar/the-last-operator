@@ -1,57 +1,63 @@
-# Agent Architecture — THE LAST OPERATOR
+# AGENT.md — THE LAST OPERATOR Autonomous Agent Design
 
-## 1. Design Principle
+## 1. Cognitive & Execution Architecture
 
-THE LAST OPERATOR is not a prompt-response chatbot. It is a stateful autonomous control system operating inside a constrained, mutable simulation environment. Its core invariant is:
+**THE LAST OPERATOR** executes a closed-loop hybrid autonomy pipeline on every simulation cycle:
 
-> **Never blindly follow an obsolete plan. Continuously evaluate whether the current plan remains valid, safe, and optimal given live environmental telemetry.**
-
----
-
-## 2. Explicit 12-State Machine (`src/backend/agent/stateMachine.ts`)
-
-| State | Description |
-|---|---|
-| `INITIALIZING` | Deterministic seeded world state loaded; awaiting commander start |
-| `OBSERVING` | Polling districts, units, routes, resources, and disruptions via read-only tools |
-| `ASSESSING` | Computing priority scores, deadline urgency, and feasibility |
-| `PLANNING` | Generating initial dependency-aware multi-unit plan |
-| `EXECUTING` | Dispatching validated actions through the Tool Gateway and tracking active units |
-| `VERIFYING` | Checking environmental evidence before marking any objective complete |
-| `REPLANNING` | Plan invalidated by disruption, directive, or mode shift; synthesizing revised plan |
-| `RECOVERING` | Active unit or action failed; halting safely, recording recovery event, finding alternative |
-| `PAUSED` | Simulation frozen with state preserved |
-| `MISSION_COMPLETE` | All objectives verified or simulation window closed with primary success |
-| `MISSION_FAILED` | Stuck-agent termination or unrecoverable resource/unit exhaustion |
-| `EMERGENCY_STOPPED` | Hard kill-switch lock; only explicit human Reset (`INITIALIZING`) can exit |
-
-All transitions are validated against `ALLOWED_TRANSITIONS`. Invalid transitions are rejected.
+```
+WORLD STATE
+   ↓
+OBSERVATION ENGINE (src/backend/agent/observation.ts)
+   ↓  [Strict isolation: zero future hidden events]
+AI STRATEGIC DECISION ENGINE (src/backend/agent/aiAdvisor.ts · gemini-4-hydrogen)
+   ↓  [Structured JSON schema: priority changes, actions, routes, deferrals, tradeoffs]
+ENTITY GROUNDING & DETERMINISTIC POLICY GATEWAY (src/backend/policy/guardrails.ts)
+   ↓  [Validates IDs, capabilities, fuel/supplies, route safety, dependencies, kill switch]
+   ├── VALIDATED → Hybrid Executable Plan (src/backend/agent/planner.ts)
+   └── REJECTED  → Audit Log + Rejection Feedback → Safe Adaptation (Recon / Detour / Unit Sub)
+   ↓
+CONTROLLED TOOL GATEWAY (src/backend/tools/gateway.ts)
+   ↓
+WORLD STATE MUTATION (src/backend/simulation/engine.ts)
+   ↓
+EVIDENCE-BASED VERIFICATION (verify_objective / aerial recon telemetry)
+   ↓
+OUTCOME EVALUATION & ANTI-OSCILLATION GUARD → REPLAN
+```
 
 ---
 
-## 3. Control Loop: `OBSERVE → ASSESS → PLAN → ACT → VERIFY → REPLAN`
+## 2. Explicit Agent State Machine
 
-1. **Observe:** Calls `get_world_state` and detects newly disrupted units, conflicting intel, or plan invalidations.
-2. **Verify:** Any incident in `completed_unverified` state is evaluated via `verify_objective`. Completion requires real environmental telemetry (e.g., North Hospital `backupPowerPct >= 85%`, `civiliansProtected >= affectedCivilians`, or `commsIntegrity >= 85%`).
-3. **Assess:** Scores every active incident using the documented weighted formula:
-   - Civilian Danger: **30%**
-   - Incident Severity: **25%**
-   - Time Sensitivity (with deadline proximity boost): **20%**
-   - Infrastructure Criticality: **15%**
-   - Operational Feasibility (unit availability, route reachability, resource adequacy): **10%**
-   - Modifiers: Active Commander Directives, Crisis Mode focus, and Hospital ICU `< 25%` emergency surge.
-4. **Plan / Replan:** Generates a conflict-free multi-unit action sequence including:
-   - Automatic Aerial Recon dispatch when conflicting route intelligence is detected
-   - Automatic Engineering route clearance when a critical district is cut off
-   - Priority preemption (`reassign_unit`) when an ICU power failure outranks a lower-priority task
-5. **Act:** Every action passes through `src/backend/tools/gateway.ts` and `src/backend/policy/guardrails.ts`.
-6. **Stuck-Agent Protection:** If zero units are active and zero feasible actions can be dispatched for 5 consecutive cycles, the agent terminates honestly (`MISSION_FAILED`) rather than entering an infinite loop or fabricating completion.
+Managed strictly by `src/backend/agent/stateMachine.ts`:
+- `INITIALIZING` → `OBSERVING` → `ASSESSING` → `PLANNING` / `REPLANNING` → `EXECUTING` → `VERIFYING`
+- Disruption handling: `RECOVERING` → `REPLANNING` → `EXECUTING`
+- Governance overrides: `PAUSED`, `EMERGENCY_STOPPED` (terminal until explicit human Reset)
+- Terminal outcomes: `MISSION_COMPLETE` (verified), `MISSION_FAILED` (honest infeasibility/timeout)
 
 ---
 
-## 4. Hybrid Intelligence & Honest Fallback (`src/backend/agent/aiAdvisor.ts`)
+## 3. Hybrid AI Strategic Influence (Non-Advisory)
 
-- **Strategic AI Calls:** Gemini (`gemini-4-hydrogen`) is invoked strictly server-side at high-value strategic inflection points (initial plan, plan invalidation, major alert, conflicting intelligence) with a minimum cooldown to avoid wasteful per-tick LLM calls.
-- **Structured Output Enforcement:** Responses use `responseMimeType: "application/json"` with an explicit `responseSchema` and are re-validated through Zod (`AIReasoningResponseSchema`) before use.
-- **Deterministic Authority:** The AI never mutates simulation state directly. Every action is validated and executed by deterministic policy and routing code.
-- **Fallback:** If `GEMINI_API_KEY` is absent, rate-limited, or errors out, the engine seamlessly continues using the deterministic planner and honestly surfaces `Deterministic Fallback` in the UI.
+Unlike advisory-only wrappers, `buildHybridPlan()` in `src/backend/agent/planner.ts` grants validated Gemini proposals direct authority over actual execution:
+1. **Priority Re-Ranking**: Validated `priority_changes` blend into `evaluateIncidentPriorities()` (`0.45 * deterministic + 0.55 * aiScore`), genuinely reordering which emergencies receive resources first (while preserving hard ICU `<25%` life-safety priority).
+2. **Action Selection & Unit Assignment**: Validated `actions` dispatch specific units (`rescue_alpha`, `medical_bravo`, `logistics_charlie`, `engineering_delta`, `recon_echo`) to specific incidents or corridors.
+3. **Corridor Routing Preferences**: `route_preference` (`route_XX` or `avoid:route_XX`) is passed directly into `findShortestPath()` in `src/backend/simulation/graph.ts`, allowing AI to select safe alternative corridors while hard blocked/uncertain restrictions remain unbypassable.
+4. **Objective Deferral**: Validated `deferred_objectives` defer non-imminent objectives to conserve fuel, engineering capacity, or unit availability.
+5. **Rejection-Feedback Adaptation**: If the Policy Gateway rejects an AI proposal (e.g., blocked corridor, unverified intel, disabled/busy unit), `attemptRejectionAdaptation()` records `PolicyRejectionFeedback`, logs `AI_PROPOSAL_REJECTED` in the SHA-256 audit chain, and synthesizes a policy-valid alternative (deploying Recon Echo to verify uncertain routes, detouring around blocked routes, or substituting a capable idle unit).
+
+---
+
+## 4. Failure Recovery & Anti-Looping Safeguards
+
+- **Failure Classification**: Every operational failure is classified (`route_collapse`, `unit_disabled`, `resource_exhausted`, `policy_rejected`, `plan_oscillation`, `dependency_blocked`, `intel_conflict`, `infeasible_objective`) and tracked in `RecoveryEvent` through `Failure → Diagnosis → Replanning → Recovery → Verification`.
+- **Retry Budgets & Cooldowns**: Each incident has `MAX_INCIDENT_RETRIES = 3` and `cooldownUntilTick` exponential backoff on repeated failures.
+- **Anti-Oscillation Guard**: `computePlanSignature()` tracks the last 8 plan signatures. If an identical non-empty plan repeats `>= 3` times without progress, `PLAN_OSCILLATION_DETECTED` is logged and a 3-tick cooldown + retry increment breaks the loop.
+- **Repeated Rejection Suppression**: Any `(unitId, actionType, targetId)` tuple rejected twice within 12 ticks is automatically blocked from re-proposal.
+- **Honest Infeasibility Termination**: If zero units are active and no policy-valid action exists for 5 consecutive ticks (`stuckCounter >= 5`), remaining blocked objectives are marked `failed` with explicit root causes and the mission terminates honestly as `MISSION_FAILED` without ever fabricating completion.
+
+---
+
+## 5. Honest Fallback & Error Classification
+
+`requestStrategicAssessment()` enforces a 12-second timeout, 2-attempt bounded retry with backoff, and classifies every non-OK outcome (`no_key`, `timeout`, `rate_limited`, `invalid_json`, `schema_invalid`, `hallucinated_entity`, `api_error`). On any error, `AI_FALLBACK_TRIGGERED` is recorded in the audit log and activity stream, and execution continues seamlessly via `buildDeterministicPlan()`.

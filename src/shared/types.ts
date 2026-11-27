@@ -764,3 +764,56 @@ export interface StressTestReport {
   agentFallbackFrequencyPct: number;
   cases: StressTestCaseResult[];
 }
+
+// Operator Authorization, Kill Switch Code & Credential Recovery Types
+export type RecoveryTarget = 'login' | 'kill_switch';
+
+export interface SecurityQuestionPrompt {
+  id: string;
+  question: string;
+}
+
+export interface OperatorProfile {
+  loginId: string;
+  role: 'AUTHORIZED_OPERATOR';
+  maskedRecoveryEmail: string;
+  recoveryEmail: string;
+  securityQuestions: SecurityQuestionPrompt[];
+  passwordUpdatedAt: string;
+  killSwitchCodeUpdatedAt: string;
+}
+
+export interface AuthSessionInfo {
+  token: string;
+  expiresAt: string;
+  operator: OperatorProfile;
+}
+
+export interface RecoveryOptionsResponse {
+  maskedRecoveryEmail: string;
+  securityQuestions: SecurityQuestionPrompt[];
+  smtpConfigured: boolean;
+}
+
+export interface EmailRecoveryRequestResponse {
+  challengeId: string;
+  target: RecoveryTarget;
+  maskedEmail: string;
+  expiresInSeconds: number;
+  deliveryMode: 'smtp' | 'testing_preview';
+  message: string;
+  testingInboxPreview?: {
+    to: string;
+    subject: string;
+    verificationCode: string;
+    note: string;
+  };
+}
+
+export interface RecoveryCompletionResponse {
+  success: boolean;
+  target: RecoveryTarget;
+  recoveredLoginId: string;
+  message: string;
+}
+

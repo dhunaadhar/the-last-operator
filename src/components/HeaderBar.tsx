@@ -1,9 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { FastForward, FileText, OctagonAlert, Pause, Play, RotateCcw } from 'lucide-react';
+import {
+  FastForward,
+  FileText,
+  LogOut,
+  OctagonAlert,
+  Pause,
+  Play,
+  RotateCcw,
+  Shield,
+} from 'lucide-react';
 import type { WorldState } from '../shared/types';
 
 interface HeaderBarProps {
   state: WorldState;
+  operatorLoginId: string;
   connectionLost: boolean;
   onStart: () => void;
   onPause: () => void;
@@ -12,6 +22,8 @@ interface HeaderBarProps {
   onReset: () => void;
   onEmergencyStop: () => void;
   onOpenReport: () => void;
+  onOpenSecurity: () => void;
+  onLogout: () => void;
 }
 
 function formatSimClock(tick: number): string {
@@ -23,6 +35,7 @@ function formatSimClock(tick: number): string {
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({
   state,
+  operatorLoginId,
   connectionLost,
   onStart,
   onPause,
@@ -31,6 +44,8 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onReset,
   onEmergencyStop,
   onOpenReport,
+  onOpenSecurity,
+  onLogout,
 }) => {
   const [wallClock, setWallClock] = useState<string>(() =>
     new Date().toLocaleTimeString('en-US', { hour12: false })
@@ -68,35 +83,35 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
   return (
     <header className="w-full bg-[#0D1017] border-b border-[#1E2534] shrink-0">
-      <div className="flex items-center justify-between gap-4 px-5 py-2.5 overflow-x-auto">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
         {/* Left: Wordmark & Mission Identity */}
-        <div className="flex items-center gap-4 min-w-0 shrink-0">
-          <div className="flex items-baseline gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-baseline gap-2.5 min-w-0">
             <h1 className="text-[15px] font-bold tracking-[0.06em] text-white whitespace-nowrap">
               THE LAST OPERATOR
             </h1>
-            <span className="text-xs font-mono text-slate-400 whitespace-nowrap">
+            <span className="hidden md:inline text-xs font-mono text-slate-400 whitespace-nowrap">
               {state.missionId}
             </span>
           </div>
           <span className="text-slate-700" aria-hidden="true">|</span>
-          <div className="flex items-center gap-2.5 text-xs whitespace-nowrap">
+          <div className="flex items-center gap-2 text-xs whitespace-nowrap">
             <span className={`font-mono font-semibold ${statusTone}`}>
               {state.agentState.replace(/_/g, ' ')}
             </span>
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="text-slate-400">
-              Mode: <span className="text-slate-200 font-medium capitalize">{state.mode}</span>
+            <span className="hidden lg:inline text-slate-600" aria-hidden="true">·</span>
+            <span className="hidden lg:inline text-slate-400">
+              Operator: <span className="font-mono text-slate-200">{operatorLoginId}</span>
             </span>
-            <span className="text-slate-600" aria-hidden="true">·</span>
-            <span className="text-slate-400">
-              Simulation Only
+            <span className="hidden 2xl:inline text-slate-600" aria-hidden="true">·</span>
+            <span className="hidden 2xl:inline text-slate-400">
+              Mode: <span className="text-slate-200 font-medium capitalize">{state.mode}</span>
             </span>
           </div>
         </div>
 
         {/* Center: Dual Clocks & AI Engine Status */}
-        <div className="hidden xl:flex items-center gap-4 text-xs font-mono tabular-nums whitespace-nowrap shrink-0">
+        <div className="hidden xl:flex items-center gap-3 text-xs font-mono tabular-nums whitespace-nowrap shrink-0">
           <div>
             <span className="text-slate-500 mr-1.5">SIM</span>
             <span className="text-white font-semibold">{formatSimClock(state.tick)}</span>
@@ -117,12 +132,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           )}
         </div>
 
-        {/* Right: Mission Controls & Prominent Emergency Kill Switch */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Mission Controls, Security & Prominent Emergency Kill Switch */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {!state.running && !isKilled && !isFinished ? (
             <button
               onClick={onStart}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               Start Mission
@@ -130,7 +145,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           ) : state.paused && !isKilled ? (
             <button
               onClick={onResume}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               Resume
@@ -158,8 +173,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
           <button
             onClick={onReset}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#141924] text-slate-300 border border-[#242C3D] hover:text-white hover:bg-[#1C2332] transition-colors cursor-pointer whitespace-nowrap"
-            title="Reset mission to deterministic initial state"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#141924] text-slate-300 border border-[#242C3D] hover:text-white hover:bg-[#1C2332] transition-colors cursor-pointer whitespace-nowrap"
+            title={
+              isKilled
+                ? 'Requires Kill Switch Reset Authorization Code'
+                : 'Reset mission to deterministic initial state'
+            }
           >
             <RotateCcw className="w-3.5 h-3.5" />
             Reset
@@ -167,10 +186,28 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
           <button
             onClick={onOpenReport}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#141924] text-slate-300 border border-[#242C3D] hover:text-white hover:bg-[#1C2332] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#141924] text-slate-300 border border-[#242C3D] hover:text-white hover:bg-[#1C2332] transition-colors cursor-pointer whitespace-nowrap"
           >
             <FileText className="w-3.5 h-3.5" />
             Report
+          </button>
+
+          <button
+            onClick={onOpenSecurity}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#141924] text-slate-300 border border-[#242C3D] hover:text-white hover:bg-[#1C2332] transition-colors cursor-pointer whitespace-nowrap"
+            title="Change password, Kill Switch code, recovery email, and security questions"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            Security
+          </button>
+
+          <button
+            onClick={onLogout}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#141924] text-slate-300 border border-[#242C3D] hover:text-white hover:bg-[#1C2332] transition-colors cursor-pointer whitespace-nowrap"
+            title="Sign out and lock console"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Sign Out
           </button>
 
           <button
@@ -190,7 +227,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
 
       {/* Unmistakable Kill Switch Active Confirmation Banner */}
       {isKilled && (
-        <div className="px-5 py-2 bg-red-950/90 border-t border-red-700/80 flex items-center justify-between gap-4 text-xs">
+        <div className="px-5 py-2 bg-red-950/90 border-t border-red-700/80 flex flex-wrap items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-3 text-red-100">
             <OctagonAlert className="w-4 h-4 text-red-400 shrink-0" />
             <span className="font-mono font-semibold text-red-200">
@@ -198,17 +235,19 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </span>
             <span className="text-red-300/90">
               {state.killSwitch.reason} — Autonomous execution terminated at{' '}
-              {formatSimClock(state.killSwitch.activatedAtTick ?? state.tick)}. All units safely halted. Restart requires explicit human Reset.
+              {formatSimClock(state.killSwitch.activatedAtTick ?? state.tick)}. All units safely
+              halted. Restart requires Human Reset Authorization Code.
             </span>
           </div>
           <button
             onClick={onReset}
             className="px-3 py-1 text-xs font-semibold bg-red-600 hover:bg-red-500 text-white transition-colors cursor-pointer shrink-0 whitespace-nowrap"
           >
-            Human Reset Required
+            Authorized Human Reset
           </button>
         </div>
       )}
     </header>
   );
 };
+
