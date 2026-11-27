@@ -14,6 +14,13 @@ export interface RoutePlanResult {
   blockedReason?: string;
 }
 
+export interface RouteSearchOptions {
+  avoidUncertain?: boolean;
+  avoidFlooded?: boolean;
+  avoidRouteIds?: string[];
+  preferredRouteId?: string;
+}
+
 export function findEdgeBetween(
   routes: Record<string, RouteEdge>,
   a: string,
@@ -29,7 +36,7 @@ export function findShortestPath(
   fromDistrictId: string,
   toDistrictId: string,
   unitType: UnitType,
-  options: { avoidUncertain?: boolean; avoidFlooded?: boolean } = {}
+  options: RouteSearchOptions = {}
 ): RoutePlanResult {
   if (fromDistrictId === toDistrictId) {
     return {
@@ -48,6 +55,7 @@ export function findShortestPath(
 
   const isAerial = unitType === 'recon';
   const distIds = Object.keys(state.districts);
+  const avoidSet = new Set(options.avoidRouteIds ?? []);
   const costs: Record<string, number> = {};
   const prevNode: Record<string, string | null> = {};
   const prevEdge: Record<string, RouteEdge | null> = {};
@@ -79,6 +87,9 @@ export function findShortestPath(
       else if (edge.to === current) neighbor = edge.from;
       if (!neighbor || visited.has(neighbor)) continue;
 
+      // Explicit avoidance list (e.g., AI alternative route selection)
+      if (avoidSet.has(edge.id)) continue;
+
       // Ground units cannot traverse blocked roads; aerial recon flies over roadblocks
       if (!isAerial && edge.status === 'blocked') continue;
 
@@ -88,7 +99,11 @@ export function findShortestPath(
       }
 
       // If avoidUncertain is active, ground units skip uncertain/conflicting edges
-      if (!isAerial && options.avoidUncertain && (edge.status === 'uncertain' || edge.intelConfidence === 'conflicting')) {
+      if (
+        !isAerial &&
+        options.avoidUncertain &&
+        (edge.status === 'uncertain' || edge.intelConfidence === 'conflicting')
+      ) {
         continue;
       }
 
@@ -100,8 +115,12 @@ export function findShortestPath(
         if (edge.riskLevel === 'high') weight += 2;
         if (edge.riskLevel === 'critical') weight += 4;
       } else {
-        // Aerial is faster and ignores road surface damage, lightly affected by storm
         weight = Math.max(1, Math.round(edge.baseTravelTicks * 0.65));
+      }
+
+      // If AI specified a preferred safe corridor, give a bounded preference bonus
+      if (options.preferredRouteId && edge.id === options.preferredRouteId) {
+        weight = Math.max(0.5, weight * 0.45);
       }
 
       const candidate = costs[current] + weight;

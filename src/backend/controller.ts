@@ -1,8 +1,11 @@
 import type {
+  BenchmarkReport,
+  CrisisDifficulty,
   DisruptionType,
   HumanDirective,
   MissionMode,
   ScenarioId,
+  StressTestReport,
   WorldState,
 } from '../shared/types';
 import { isAIConfigured } from './agent/aiAdvisor';
@@ -10,21 +13,65 @@ import { runAgentCycle } from './agent/orchestrator';
 import { transitionAgentState } from './agent/stateMachine';
 import { appendAuditRecord, verifyAuditChain } from './audit/hashChain';
 import {
+  runComparativeBenchmark,
+  type BenchmarkConfig,
+  type BenchmarkProgress,
+} from './benchmark/runner';
+import {
   computeMetrics,
   generateMissionReport,
   injectDisruption,
   triggerEmergencyKillSwitch,
 } from './simulation/engine';
 import { createInitialWorldState, formatSimTime } from './simulation/scenarios';
-import { executeTool, pushActivity } from './tools/gateway';
+import { peekNextHiddenEventTickForController } from './simulation/unknownCrisis';
+import { runRobustnessStressSuite, type StressProgress } from './stress/runner';
+import { executeTool, formatReadableAuditReport, pushActivity } from './tools/gateway';
 
 type StateListener = (state: WorldState) => void;
+
+export interface ScenarioLaunchOptions {
+  seed?: number;
+  difficulty?: CrisisDifficulty;
+}
+
+export interface BenchmarkJobStatus {
+  running: boolean;
+  progress: BenchmarkProgress | null;
+  report: BenchmarkReport | null;
+  error: string | null;
+}
+
+export interface StressJobStatus {
+  running: boolean;
+  progress: StressProgress | null;
+  report: StressTestReport | null;
+  error: string | null;
+}
 
 export class MissionController {
   private state: WorldState;
   private timer: NodeJS.Timeout | null = null;
   private cycleInFlight = false;
   private listeners = new Set<StateListener>();
+
+  // Comparative Benchmark job state
+  private benchmarkAbort: AbortController | null = null;
+  private benchmarkStatus: BenchmarkJobStatus = {
+    running: false,
+    progress: null,
+    report: null,
+    error: null,
+  };
+
+  // Stress-Test Suite job state
+  private stressAbort: AbortController | null = null;
+  private stressStatus: StressJobStatus = {
+    running: false,
+    progress: null,
+    report: null,
+    error: null,
+  };
 
   constructor(initialScenario: ScenarioId = 'operation_blackout') {
     this.state = createInitialWorldState(initialScenario, isAIConfigured());
@@ -92,9 +139,13 @@ export class MissionController {
     }, intervalMs);
   }
 
-  public start(scenarioId?: ScenarioId): WorldState {
-    if (scenarioId && scenarioId !== this.state.scenarioId) {
-      this.reset(scenarioId);
+  public start(scenarioId?: ScenarioId, options?: ScenarioLaunchOptions): WorldState {
+    const wantsNewSeedOrDiff =
+      Boolean(options?.seed && options.seed !== this.state.seed) ||
+      Boolean(options?.difficulty && options.difficulty !== this.state.difficulty);
+
+    if ((scenarioId && scenarioId !== this.state.scenarioId) || wantsNewSeedOrDiff) {
+      this.reset(scenarioId ?? this.state.scenarioId, options);
     }
     if (this.state.killSwitch.active) {
       return this.state; // Kill switch cannot be bypassed by start — requires explicit reset!
@@ -103,7 +154,10 @@ export class MissionController {
       this.state.agentState === 'MISSION_COMPLETE' ||
       this.state.agentState === 'MISSION_FAILED'
     ) {
-      this.reset(this.state.scenarioId);
+      this.reset(this.state.scenarioId, {
+        seed: options?.seed ?? this.state.seed,
+        difficulty: options?.difficulty ?? this.state.difficulty,
+      });
     }
 
     this.state.running = true;
@@ -114,7 +168,7 @@ export class MissionController {
       category: 'commander',
       severity: 'info',
       code: 'MISSION_STARTED',
-      message: `Mission ${this.state.missionId} (${this.state.scenarioName}) started in ${this.state.mode.toUpperCase()} mode.`,
+      message: `Mission ${this.state.missionId} (${this.state.scenarioName}) started in ${this.state.mode.toUpperCase()} mode.${this.state.scenarioId === 'unknown_crisis' ? ` Seed ${this.state.seed} · ${this.state.difficulty?.toUpperCase()}.` : ''}`,
     });
 
     appendAuditRecord(this.state.auditLog, {
@@ -151,6 +205,66 @@ export class MissionController {
       this.cycleInFlight = false;
       this.broadcast();
     }
+    return this.state;
+  }
+
+  /**
+   * Demo Resilience Control (Section 10):
+   * Safely fast-forwards simulation cycles up to the next scheduled scripted/hidden
+   * disruption event (or up to 12 ticks) without revealing future events in advance.
+   */
+  public async skipToNextEvent(): Promise<WorldState> {
+    if (this.state.killSwitch.active) return this.state;
+    if (!this.state.running) {
+      this.start(this.state.scenarioId);
+    }
+
+    // Wait briefly if initial stepOnce is finishing
+    let waitGuard = 0;
+    while (this.cycleInFlight && waitGuard < 20) {
+      await new Promise((r) => setTimeout(r, 15));
+      waitGuard += 1;
+    }
+    if (this.cycleInFlight || !this.state.running || this.state.killSwitch.active) {
+      return this.state;
+    }
+
+    const wasPaused = this.state.paused;
+    this.state.paused = false;
+    this.clearTimer();
+    this.cycleInFlight = true;
+
+    try {
+      let targetTick = this.state.tick + 5;
+
+      if (this.state.scenarioId === 'unknown_crisis') {
+        const nextHidden = peekNextHiddenEventTickForController(this.state);
+        if (nextHidden !== null) {
+          targetTick = Math.min(this.state.maxTicks, Math.max(this.state.tick + 1, nextHidden));
+        }
+      } else if (this.state.scenarioId === 'the_plan_collapses') {
+        const stageTicks = [5, 11, 17, 23];
+        const nextStage = stageTicks.find((t) => t > this.state.tick);
+        if (nextStage !== undefined) {
+          targetTick = nextStage;
+        }
+      }
+
+      const maxJump = Math.min(15, Math.max(1, targetTick - this.state.tick));
+      for (let i = 0; i < maxJump; i++) {
+        if (!this.state.running || this.state.killSwitch.active) break;
+        const isLastStep = i === maxJump - 1;
+        await runAgentCycle(this.state, { allowAI: isLastStep });
+      }
+    } finally {
+      this.cycleInFlight = false;
+      this.state.paused = wasPaused;
+      if (this.state.running && !this.state.paused && !this.state.killSwitch.active) {
+        this.scheduleLoop();
+      }
+      this.broadcast();
+    }
+
     return this.state;
   }
 
@@ -228,11 +342,18 @@ export class MissionController {
     return this.state;
   }
 
-  public reset(scenarioId?: ScenarioId): WorldState {
+  public reset(scenarioId?: ScenarioId, options?: ScenarioLaunchOptions): WorldState {
     this.clearTimer();
     this.cycleInFlight = false;
     const targetScenario = scenarioId ?? this.state.scenarioId;
-    this.state = createInitialWorldState(targetScenario, isAIConfigured());
+    const resolvedOptions: ScenarioLaunchOptions =
+      targetScenario === 'unknown_crisis'
+        ? {
+            seed: options?.seed ?? Math.floor(100000 + Math.random() * 899999),
+            difficulty: options?.difficulty ?? this.state.difficulty ?? 'standard',
+          }
+        : {};
+    this.state = createInitialWorldState(targetScenario, isAIConfigured(), resolvedOptions);
     this.broadcast();
     return this.state;
   }
@@ -252,14 +373,15 @@ export class MissionController {
     this.state.mode = mode;
 
     if (mode === 'crisis' && prev !== 'crisis') {
-      // Trigger escalating crisis conditions and force immediate reassessment
       this.state.stormIntensity = Math.max(4, this.state.stormIntensity);
-      this.state.currentPlan.invalidationReason = 'CRISIS MODE ACTIVATED: Stopping low-priority tasks and reallocating to imminent threats.';
+      this.state.currentPlan.invalidationReason =
+        'CRISIS MODE ACTIVATED: Stopping low-priority tasks and reallocating to imminent threats.';
       pushActivity(this.state, {
         category: 'commander',
         severity: 'critical',
         code: 'CRISIS_MODE_ENGAGED',
-        message: 'CRISIS MODE activated: low-priority tasks deferred, critical resources protected, units reallocating to life-safety threats.',
+        message:
+          'CRISIS MODE activated: low-priority tasks deferred, critical resources protected, units reallocating to life-safety threats.',
       });
     } else {
       this.state.currentPlan.invalidationReason = `Mission mode switched to ${mode.toUpperCase()}.`;
@@ -441,11 +563,126 @@ export class MissionController {
     return {
       missionId: this.state.missionId,
       scenarioName: this.state.scenarioName,
+      seed: this.state.seed,
+      difficulty: this.state.difficulty,
       tamperEvidentHashChain: verification,
+      aiInfluence: this.state.aiInfluence,
       recordCount: this.state.auditLog.length,
       exportedAt: new Date().toISOString(),
       records: this.state.auditLog,
     };
+  }
+
+  public getReadableAuditReport(): string {
+    return formatReadableAuditReport(this.state);
+  }
+
+  // --- COMPARATIVE BENCHMARK CONTROLLER ---
+  public getBenchmarkStatus(): BenchmarkJobStatus {
+    return this.benchmarkStatus;
+  }
+
+  public startBenchmark(config: BenchmarkConfig): BenchmarkJobStatus {
+    if (this.benchmarkStatus.running) {
+      return this.benchmarkStatus;
+    }
+    this.benchmarkAbort = new AbortController();
+    this.benchmarkStatus = {
+      running: true,
+      progress: { completedRuns: 0, totalRuns: config.runs, currentSeed: config.baseSeed },
+      report: null,
+      error: null,
+    };
+
+    void runComparativeBenchmark(
+      config,
+      this.benchmarkAbort.signal,
+      (progress) => {
+        this.benchmarkStatus.progress = progress;
+      }
+    )
+      .then((report) => {
+        this.benchmarkStatus = {
+          running: false,
+          progress: {
+            completedRuns: report.runsCount,
+            totalRuns: config.runs,
+            currentSeed: config.baseSeed,
+          },
+          report,
+          error: null,
+        };
+      })
+      .catch((err) => {
+        this.benchmarkStatus = {
+          running: false,
+          progress: this.benchmarkStatus.progress,
+          report: null,
+          error: err instanceof Error ? err.message : 'Benchmark failed unexpectedly',
+        };
+      });
+
+    return this.benchmarkStatus;
+  }
+
+  public cancelBenchmark(): BenchmarkJobStatus {
+    if (this.benchmarkAbort) {
+      this.benchmarkAbort.abort();
+      this.benchmarkAbort = null;
+    }
+    return this.benchmarkStatus;
+  }
+
+  // --- ROBUSTNESS STRESS-TEST CONTROLLER ---
+  public getStressStatus(): StressJobStatus {
+    return this.stressStatus;
+  }
+
+  public startStressTest(): StressJobStatus {
+    if (this.stressStatus.running) {
+      return this.stressStatus;
+    }
+    this.stressAbort = new AbortController();
+    this.stressStatus = {
+      running: true,
+      progress: { completedCases: 0, totalCases: 24, currentCaseName: 'Initializing stress harness...' },
+      report: null,
+      error: null,
+    };
+
+    void runRobustnessStressSuite(this.stressAbort.signal, (progress) => {
+      this.stressStatus.progress = progress;
+    })
+      .then((report) => {
+        this.stressStatus = {
+          running: false,
+          progress: {
+            completedCases: report.totalCases,
+            totalCases: report.totalCases,
+            currentCaseName: 'Completed',
+          },
+          report,
+          error: null,
+        };
+      })
+      .catch((err) => {
+        this.stressStatus = {
+          running: false,
+          progress: this.stressStatus.progress,
+          report: null,
+          error: err instanceof Error ? err.message : 'Stress test failed unexpectedly',
+        };
+      });
+
+    return this.stressStatus;
+  }
+
+  public cancelStressTest(): StressJobStatus {
+    if (this.stressAbort) {
+      this.stressAbort.abort();
+      this.stressAbort = null;
+    }
+    return this.stressStatus;
   }
 }
 

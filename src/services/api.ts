@@ -1,10 +1,32 @@
 import type {
+  BenchmarkReport,
+  CrisisDifficulty,
   DisruptionType,
   MissionMode,
   MissionReport,
   ScenarioId,
+  StressTestReport,
   WorldState,
 } from '../shared/types';
+
+export interface ScenarioLaunchOptions {
+  seed?: number;
+  difficulty?: CrisisDifficulty;
+}
+
+export interface BenchmarkJobStatus {
+  running: boolean;
+  progress: { completedRuns: number; totalRuns: number; currentSeed: number } | null;
+  report: BenchmarkReport | null;
+  error: string | null;
+}
+
+export interface StressJobStatus {
+  running: boolean;
+  progress: { completedCases: number; totalCases: number; currentCaseName: string } | null;
+  report: StressTestReport | null;
+  error: string | null;
+}
 
 async function postJson<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
@@ -26,8 +48,12 @@ export const api = {
     return res.json() as Promise<WorldState>;
   },
 
-  startMission(scenarioId?: ScenarioId): Promise<WorldState> {
-    return postJson('/api/mission/start', scenarioId ? { scenarioId } : {});
+  startMission(scenarioId?: ScenarioId, options?: ScenarioLaunchOptions): Promise<WorldState> {
+    return postJson('/api/mission/start', {
+      ...(scenarioId ? { scenarioId } : {}),
+      ...(options?.seed ? { seed: options.seed } : {}),
+      ...(options?.difficulty ? { difficulty: options.difficulty } : {}),
+    });
   },
 
   pauseMission(): Promise<WorldState> {
@@ -38,8 +64,16 @@ export const api = {
     return postJson('/api/mission/resume');
   },
 
-  resetMission(scenarioId?: ScenarioId): Promise<WorldState> {
-    return postJson('/api/mission/reset', scenarioId ? { scenarioId } : {});
+  skipToNextEvent(): Promise<WorldState> {
+    return postJson('/api/mission/skip-event');
+  },
+
+  resetMission(scenarioId?: ScenarioId, options?: ScenarioLaunchOptions): Promise<WorldState> {
+    return postJson('/api/mission/reset', {
+      ...(scenarioId ? { scenarioId } : {}),
+      ...(options?.seed ? { seed: options.seed } : {}),
+      ...(options?.difficulty ? { difficulty: options.difficulty } : {}),
+    });
   },
 
   emergencyStop(reason?: string): Promise<WorldState> {
@@ -88,5 +122,45 @@ export const api = {
     const res = await fetch('/api/mission/audit');
     if (!res.ok) throw new Error('Failed to export audit log');
     return res.json() as Promise<Record<string, unknown>>;
+  },
+
+  async getReadableAuditReport(): Promise<string> {
+    const res = await fetch('/api/mission/audit-report');
+    if (!res.ok) throw new Error('Failed to export readable audit report');
+    return res.text();
+  },
+
+  // Comparative Benchmark API
+  startBenchmark(params: {
+    runs: 1 | 5 | 10 | 25 | 50;
+    baseSeed: number;
+    difficulty: CrisisDifficulty;
+  }): Promise<BenchmarkJobStatus> {
+    return postJson('/api/benchmark/run', params);
+  },
+
+  async getBenchmarkStatus(): Promise<BenchmarkJobStatus> {
+    const res = await fetch('/api/benchmark/status');
+    if (!res.ok) throw new Error('Failed to fetch benchmark status');
+    return res.json() as Promise<BenchmarkJobStatus>;
+  },
+
+  cancelBenchmark(): Promise<BenchmarkJobStatus> {
+    return postJson('/api/benchmark/cancel');
+  },
+
+  // Stress-Test Suite API
+  startStressTest(): Promise<StressJobStatus> {
+    return postJson('/api/stress/run');
+  },
+
+  async getStressStatus(): Promise<StressJobStatus> {
+    const res = await fetch('/api/stress/status');
+    if (!res.ok) throw new Error('Failed to fetch stress test status');
+    return res.json() as Promise<StressJobStatus>;
+  },
+
+  cancelStressTest(): Promise<StressJobStatus> {
+    return postJson('/api/stress/cancel');
   },
 };

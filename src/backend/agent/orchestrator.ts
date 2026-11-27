@@ -1,5 +1,6 @@
 import type {
-  AIReasoningResponse,
+  AIStrategicDecision,
+  FailureClassification,
   PlanAction,
   RecoveryEvent,
   WorldState,
@@ -13,7 +14,13 @@ import {
 import { formatSimTime } from '../simulation/scenarios';
 import { executeTool, pushActivity } from '../tools/gateway';
 import { requestStrategicAssessment } from './aiAdvisor';
-import { buildDeterministicPlan, evaluateIncidentPriorities } from './planner';
+import {
+  buildHybridPlan,
+  computePlanSignature,
+  evaluateIncidentPriorities,
+  MAX_INCIDENT_RETRIES,
+  selectToolForIncident,
+} from './planner';
 import { transitionAgentState } from './stateMachine';
 
 export interface CycleOutcome {
@@ -21,17 +28,51 @@ export interface CycleOutcome {
   recovered: boolean;
   verifiedCount: number;
   dispatchedCount: number;
+  aiAlteredPlan: boolean;
+  oscillationDetected: boolean;
+}
+
+function classifyFailure(detail: string, unitStatus?: string): FailureClassification {
+  const lower = detail.toLowerCase();
+  if (unitStatus === 'disabled' || lower.includes('disabled') || lower.includes('fault')) {
+    return 'unit_disabled';
+  }
+  if (lower.includes('conflicting') || lower.includes('uncertain') || lower.includes('unverified')) {
+    return 'intel_conflict';
+  }
+  if (lower.includes('blocked') || lower.includes('collapse') || lower.includes('flood') || lower.includes('impassable')) {
+    return 'route_collapse';
+  }
+  if (lower.includes('fuel') || lower.includes('battery') || lower.includes('supply') || lower.includes('resource')) {
+    return 'resource_exhausted';
+  }
+  if (lower.includes('policy') || lower.includes('rejected')) return 'policy_rejected';
+  if (lower.includes('dependency')) return 'dependency_blocked';
+  if (lower.includes('oscillat')) return 'plan_oscillation';
+  return 'route_collapse';
+}
+
+function formatResourceCostSummary(cost: PlanAction['resourceCost']): string {
+  const parts: string[] = [];
+  if (cost.fuel) parts.push(`${cost.fuel} fuel`);
+  if (cost.battery) parts.push(`${cost.battery}% batt`);
+  if (cost.medicalSupplies) parts.push(`${cost.medicalSupplies} med`);
+  if (cost.engineeringCapacity) parts.push(`${cost.engineeringCapacity} eng`);
+  if (cost.food) parts.push(`${cost.food} food`);
+  return parts.length > 0 ? parts.join(', ') : 'Minimal reserve impact';
 }
 
 export async function runAgentCycle(
   state: WorldState,
-  options: { allowAI?: boolean } = { allowAI: true }
+  options: { allowAI?: boolean; bypassAICooldown?: boolean } = { allowAI: true }
 ): Promise<CycleOutcome> {
   const outcome: CycleOutcome = {
     replanned: false,
     recovered: false,
     verifiedCount: 0,
     dispatchedCount: 0,
+    aiAlteredPlan: false,
+    oscillationDetected: false,
   };
 
   // Absolute Kill Switch & Pause guard
@@ -59,20 +100,39 @@ export async function runAgentCycle(
     transitionAgentState(state, 'RECOVERING');
     const unitId = envDelta.disruptedUnitIds[0];
     const unit = state.units[unitId];
+    const causeDetail =
+      unit?.recentActions[0]?.detail ??
+      'Active unit route invalidated by environmental disruption.';
+    const relatedAction = state.currentPlan.actions.find((a) => a.unitId === unitId);
+    const affectedInc = relatedAction?.incidentId
+      ? state.incidents[relatedAction.incidentId]
+      : undefined;
+    const failureClass = classifyFailure(causeDetail, unit?.status);
     const seq = state.recoveryEvents.length + 1;
+
     activeRecovery = {
       id: `rec-${seq}-${state.tick}`,
       sequenceNumber: seq,
       tick: state.tick,
       timestamp: formatSimTime(state.tick),
-      cause: unit?.recentActions[0]?.detail ?? 'Active unit route invalidated by environmental disruption.',
-      originalAction: state.currentPlan.actions.find((a) => a.unitId === unitId)?.targetLabel ?? 'Field Transit',
+      failureClass,
+      cause: causeDetail,
+      diagnosis:
+        failureClass === 'unit_disabled'
+          ? `${unit?.name ?? unitId} suffered mechanical fault; requires capable substitute unit.`
+          : failureClass === 'intel_conflict'
+            ? `Conflicting telemetry on corridor; aerial recon verification required before ground commit.`
+            : `Corridor compromised or collapsed; invalidated link in routing graph and searching safe detour or clearance vector.`,
+      originalAction: relatedAction?.targetLabel ?? 'Field Transit',
       affectedUnitId: unitId,
+      affectedObjectiveId: affectedInc?.id,
+      retryBudgetUsed: affectedInc?.retryCount ?? 1,
       steps: [
-        'Detected transit failure and halted affected unit safely.',
-        'Invalidated compromised route corridor in routing graph.',
+        `Failure classified as ${failureClass.replace(/_/g, ' ').toUpperCase()}.`,
+        'Halted compromised unit safely and invalidated affected corridor in routing graph.',
       ],
       status: 'replanning',
+      verificationStatus: 'pending',
     };
     state.recoveryEvents.unshift(activeRecovery);
     state.metrics.recoveryActions += 1;
@@ -81,8 +141,9 @@ export async function runAgentCycle(
       category: 'recovery',
       severity: 'warning',
       code: `RECOVERY_EVENT_${String(seq).padStart(2, '0')}`,
-      message: `Recovery initiated for ${unit?.name ?? unitId}: evaluating alternative corridors and unit allocations.`,
+      message: `Recovery initiated [${failureClass.replace(/_/g, ' ')}] for ${unit?.name ?? unitId}: evaluating alternative corridors and substitute units.`,
       relatedUnitId: unitId,
+      relatedIncidentId: affectedInc?.id,
     });
   }
 
@@ -96,12 +157,21 @@ export async function runAgentCycle(
       const vRes = executeTool(state, 'verify_objective', { incidentId: inc.id });
       if (vRes.ok) {
         outcome.verifiedCount += 1;
-        // Mark any related recovery event as recovered!
         for (const rec of state.recoveryEvents) {
-          if (rec.status === 'executing' && (!rec.affectedObjectiveId || rec.affectedObjectiveId === inc.id)) {
-            rec.steps.push(`Objective verified complete: ${inc.title}.`);
+          if (
+            (rec.status === 'executing' || rec.status === 'recovered') &&
+            rec.verificationStatus !== 'verified' &&
+            (!rec.affectedObjectiveId || rec.affectedObjectiveId === inc.id)
+          ) {
+            rec.steps.push(`Objective verified complete via environmental telemetry: ${inc.title}.`);
             rec.status = 'recovered';
-            rec.resolvedAtTick = state.tick;
+            rec.verificationStatus = 'verified';
+            rec.resolvedAtTick = rec.resolvedAtTick ?? state.tick;
+          }
+        }
+        for (const exp of state.decisionExplanations) {
+          if (exp.relatedIncidentId === inc.id && exp.verificationStatus !== 'verified') {
+            exp.verificationStatus = 'verified';
           }
         }
       }
@@ -158,9 +228,12 @@ export async function runAgentCycle(
   transitionAgentState(state, 'ASSESSING');
   const prioritized = evaluateIncidentPriorities(state);
 
-  // Check if idle units exist or plan was invalidated -> PLAN / REPLAN
   const hasIdleUnits = Object.values(state.units).some((u) => u.status === 'idle');
-  const hasUnassignedActive = prioritized.some((i) => i.status === 'active');
+  const hasUnassignedActive = prioritized.some(
+    (i) =>
+      (i.status === 'active' || i.status === 'deferred') &&
+      (!i.cooldownUntilTick || state.tick >= i.cooldownUntilTick)
+  );
   const hasConflictingRoute = Object.values(state.routes).some(
     (r) => r.status === 'uncertain' || r.intelConfidence === 'conflicting'
   );
@@ -171,28 +244,80 @@ export async function runAgentCycle(
 
   if (needsPlanning) {
     const isReplan = !isInitialPlan && planInvalidated;
+    const previousObjective =
+      state.currentPlan.strategicObjective ?? state.currentPlan.actions[0]?.targetLabel;
     transitionAgentState(state, isReplan ? 'REPLANNING' : 'PLANNING');
 
-    // Strategic AI reasoning call ONLY on high-value inflection points
-    // (initial plan, plan invalidation, major alert, conflicting intel)
-    let aiReasoning: AIReasoningResponse | undefined;
+    // Strategic AI reasoning call on high-value operational inflection points
+    let aiDecision: AIStrategicDecision | undefined;
+    const hasRecentRejection = state.rejectionFeedback.some(
+      (fb) => state.tick - fb.tick <= 2 && !fb.adapted
+    );
     const shouldConsultAI =
       options.allowAI !== false &&
-      (isInitialPlan || isReplan || envDelta.environmentalAlerts.length > 0 || hasConflictingRoute);
+      (isInitialPlan ||
+        isReplan ||
+        envDelta.environmentalAlerts.length > 0 ||
+        hasConflictingRoute ||
+        hasRecentRejection);
 
     if (shouldConsultAI) {
       const triggerText =
         state.currentPlan.invalidationReason ??
         envDelta.environmentalAlerts[0] ??
-        (isInitialPlan ? 'Initial mission assessment and dispatch strategy' : 'Conflicting intelligence assessment');
-      const aiRes = await requestStrategicAssessment(state, triggerText);
-      if (aiRes.ok && aiRes.reasoning) {
-        aiReasoning = aiRes.reasoning;
+        (hasRecentRejection
+          ? `Policy gateway rejected recent proposal: ${state.rejectionFeedback[0]?.reason}`
+          : isInitialPlan
+            ? 'Initial mission assessment and dispatch strategy'
+            : 'Conflicting intelligence assessment');
+
+      const aiRes = await requestStrategicAssessment(state, triggerText, {
+        recentAlerts: envDelta.environmentalAlerts,
+        bypassCooldown: options.bypassAICooldown,
+      });
+
+      if (aiRes.ok && aiRes.decision) {
+        aiDecision = aiRes.decision;
+      } else if (aiRes.errorClass !== 'none' && aiRes.errorClass !== 'no_key') {
+        pushActivity(state, {
+          category: 'safety',
+          severity: 'warning',
+          code: 'AI_FALLBACK_ACTIVE',
+          message: `Gemini AI unavailable (${aiRes.errorClass}): ${aiRes.fallbackReason ?? 'using deterministic planner'}. Mission continuity preserved safely.`,
+          result: 'FALLBACK',
+        });
+        appendAuditRecord(state.auditLog, {
+          simTick: state.tick,
+          agentCycle: state.agentCycle,
+          eventType: 'AI_FALLBACK_TRIGGERED',
+          observation: `AI error class: ${aiRes.errorClass}`,
+          decision: 'Switch seamlessly to deterministic planning engine without weakening guardrails',
+          action: 'ai_strategic_assessment',
+          target: state.missionId,
+          assignedUnit: 'AI_DECISION_ENGINE',
+          resourcesBefore: state.resources,
+          resourcesAfter: state.resources,
+          result: 'recorded',
+          verification: 'Deterministic fallback verified',
+          failureDetails: aiRes.fallbackReason,
+          planVersion: state.currentPlan.version,
+        });
       }
     }
 
-    // Build deterministic validated plan (safety & feasibility guaranteed)
-    const deterministic = buildDeterministicPlan(state);
+    // Build HYBRID plan: fuses policy-validated AI strategic proposals with deterministic safety engine
+    const hybrid = buildHybridPlan(state, aiDecision);
+    outcome.aiAlteredPlan = hybrid.aiAlteredPlan;
+    outcome.oscillationDetected = hybrid.oscillationDetected;
+
+    if (hybrid.oscillationDetected && hybrid.actions.length > 0) {
+      const leadIncId = hybrid.actions[0].incidentId;
+      if (leadIncId && state.incidents[leadIncId]) {
+        const oscInc = state.incidents[leadIncId];
+        oscInc.cooldownUntilTick = state.tick + 3;
+        oscInc.retryCount = Math.min(MAX_INCIDENT_RETRIES, oscInc.retryCount + 1);
+      }
+    }
 
     if (isReplan) {
       state.metrics.replans += 1;
@@ -201,40 +326,52 @@ export async function runAgentCycle(
         category: 'agent_decision',
         severity: 'warning',
         code: 'AUTONOMOUS_REPLAN',
-        message: `Plan v${state.currentPlan.version} invalidated (${state.currentPlan.invalidationReason ?? 'environment changed'}). Generated Plan v${state.currentPlan.version + 1}: ${deterministic.summary}`,
+        message: `Plan v${state.currentPlan.version} invalidated (${state.currentPlan.invalidationReason ?? 'environment changed'}). Generated Plan v${state.currentPlan.version + 1} (${aiDecision ? 'Hybrid AI + Policy' : 'Deterministic'}): ${hybrid.summary}`,
       });
     }
 
-    const planSummary = aiReasoning
-      ? aiReasoning.situation_assessment
-      : deterministic.summary;
+    if (hybrid.traces.length > 0) {
+      state.decisionTraces.unshift(...hybrid.traces);
+      if (state.decisionTraces.length > 40) {
+        state.decisionTraces.length = 40;
+      }
+    }
+
+    const planSource = aiDecision ? 'hybrid_ai' : 'deterministic_engine';
+    const planSignature = computePlanSignature(hybrid.actions);
 
     executeTool(state, isInitialPlan ? 'create_plan' : 'update_plan', {
-      actions: deterministic.actions,
-      summary: planSummary,
-      source: aiReasoning ? 'hybrid_ai' : 'deterministic_engine',
+      actions: hybrid.actions,
+      summary: hybrid.summary,
+      strategicObjective: hybrid.strategicObjective,
+      planSignature,
+      source: planSource,
       invalidationReason: undefined,
     });
 
-    // Clear invalidation flag once replanned
     state.currentPlan.invalidationReason = undefined;
 
-    // Record concise, evidence-grounded Decision Explanation
-    if (isInitialPlan || isReplan || deterministic.actions.length > 0) {
+    if (isInitialPlan || isReplan || hybrid.actions.length > 0) {
       recordDecisionExplanation(
         state,
-        deterministic.actions,
-        deterministic.tradeoffNote,
-        aiReasoning,
-        isReplan
+        hybrid.actions,
+        hybrid.tradeoffNote,
+        aiDecision,
+        isReplan,
+        previousObjective,
+        hybrid.aiAlteredPlan,
+        envDelta.environmentalAlerts
       );
     }
 
     // 5. ACT phase — dispatch planned actions through the Controlled Tool Gateway
-    if (deterministic.actions.length > 0) {
+    if (hybrid.actions.length > 0) {
       transitionAgentState(state, 'EXECUTING');
-      for (const action of deterministic.actions) {
+      for (const action of hybrid.actions) {
         if (state.killSwitch.active) break;
+
+        const targetInc = action.incidentId ? state.incidents[action.incidentId] : undefined;
+        const targetUnit = state.units[action.unitId];
 
         const execRes = executeTool(state, action.tool, {
           unitId: action.unitId,
@@ -244,27 +381,38 @@ export async function runAgentCycle(
           reason: action.reason,
           actionId: action.id,
           planAction: action,
+          preferredRouteId: action.preferredRouteId,
+          avoidRouteIds: action.avoidRouteIds,
           newTool:
-            action.tool === 'reassign_unit' && action.incidentId && state.incidents[action.incidentId]
-              ? action.incidentId === 'inc_hospital_power'
-                ? 'repair_infrastructure'
-                : 'dispatch_unit'
+            action.tool === 'reassign_unit' && targetInc && targetUnit
+              ? selectToolForIncident(targetInc, targetUnit)
               : undefined,
         });
+
+        const matchingTrace = state.decisionTraces.find(
+          (t) =>
+            t.tick === state.tick &&
+            t.executionStatus === 'pending' &&
+            (t.unitId === action.unitId || (t.incidentId && t.incidentId === action.incidentId))
+        );
 
         if (execRes.ok) {
           action.status = 'executing';
           outcome.dispatchedCount += 1;
+          if (matchingTrace) matchingTrace.executionStatus = 'executing';
 
-          // Update recovery record if this resolves an active recovery
           const pendingRec = activeRecovery ?? state.recoveryEvents.find((r) => r.status === 'replanning');
           if (pendingRec) {
+            const pathLabels = action.routePath
+              .map((id) => state.districts[id]?.code ?? id)
+              .join(' → ');
+            pendingRec.steps.push(`Identified policy-validated corridor via ${pathLabels}.`);
             pendingRec.steps.push(
-              `Identified safe alternative route via ${action.routePath.map((id) => state.districts[id]?.code ?? id).join(' → ')}.`
+              `${action.unitName} dispatched on recovery vector (${action.targetLabel}).`
             );
-            pendingRec.steps.push(`${action.unitName} dispatched on recovery vector (${action.targetLabel}).`);
             pendingRec.status = 'recovered';
             pendingRec.resolvedAtTick = state.tick;
+            pendingRec.affectedObjectiveId = pendingRec.affectedObjectiveId ?? action.incidentId;
             outcome.recovered = true;
             pushActivity(state, {
               category: 'recovery',
@@ -278,18 +426,34 @@ export async function runAgentCycle(
           }
         } else if (execRes.requiresApproval) {
           action.status = 'awaiting_approval';
+          if (matchingTrace) {
+            matchingTrace.policyStatus = 'awaiting_approval';
+            matchingTrace.executionStatus = 'pending';
+          }
         } else {
           action.status = 'failed';
+          if (matchingTrace) {
+            matchingTrace.executionStatus = 'failed';
+            matchingTrace.policyReason = execRes.message;
+          }
+          state.rejectionFeedback.unshift({
+            tick: state.tick,
+            unitId: action.unitId,
+            targetId: action.targetId,
+            actionType: action.tool,
+            reason: execRes.message,
+            adapted: false,
+          });
+          if (state.rejectionFeedback.length > 20) state.rejectionFeedback.length = 20;
         }
       }
       state.stuckCounter = 0;
     }
   } else {
-    // Units are actively executing in the field
     transitionAgentState(state, 'EXECUTING');
   }
 
-  // Universal stuck-agent detection when zero units are active and no actions can proceed
+  // Universal stuck-agent / infeasibility detection when zero units are active and no actions can proceed
   const anyActiveUnit = Object.values(state.units).some(
     (u) => u.status === 'en_route' || u.status === 'operating'
   );
@@ -305,12 +469,22 @@ export async function runAgentCycle(
         category: 'safety',
         severity: 'warning',
         code: 'STUCK_AGENT_DETECTED',
-        message: 'Remaining objectives are blocked by depleted resources, disabled units, or impassable corridors. Holding safely without fabricating completion.',
+        message: 'Remaining objectives are blocked by depleted resources, disabled units, retry budget limits, or impassable corridors. Holding safely without fabricating completion.',
       });
       for (const inc of prioritized) {
         if (inc.status === 'active' || inc.status === 'deferred') {
           inc.status = 'failed';
-          inc.failureReason = 'No capable unit, safe route, or required supplies available within safety constraints.';
+          inc.failureReason =
+            inc.retryCount >= MAX_INCIDENT_RETRIES
+              ? `Retry budget exhausted (${inc.retryCount}/${MAX_INCIDENT_RETRIES}) without safe feasible path.`
+              : 'No capable unit, safe route, or required supplies available within safety constraints.';
+        }
+      }
+      for (const rec of state.recoveryEvents) {
+        if (rec.status === 'replanning' || rec.status === 'executing') {
+          rec.status = 'unrecoverable';
+          rec.verificationStatus = 'unverified';
+          rec.steps.push('Mission halted safely after infeasibility confirmation.');
         }
       }
       transitionAgentState(state, 'MISSION_FAILED');
@@ -329,8 +503,11 @@ function recordDecisionExplanation(
   state: WorldState,
   actions: PlanAction[],
   tradeoffNote: string | undefined,
-  aiReasoning: AIReasoningResponse | undefined,
-  isReplan: boolean
+  aiDecision: AIStrategicDecision | undefined,
+  isReplan: boolean,
+  previousObjective: string | undefined,
+  aiAlteredPlan: boolean,
+  recentAlerts: string[]
 ) {
   const lead = actions[0];
   let title = isReplan
@@ -338,11 +515,11 @@ function recordDecisionExplanation(
     : `Operational Plan v${state.currentPlan.version}`;
   let explanation = '';
 
-  if (aiReasoning) {
+  if (aiDecision) {
     title = isReplan
-      ? `AI-Assisted Replan (v${state.currentPlan.version})`
-      : `AI Strategic Assessment (v${state.currentPlan.version})`;
-    explanation = `${aiReasoning.observation_summary} ${aiReasoning.situation_assessment}`;
+      ? `Hybrid AI Replan (v${state.currentPlan.version})${aiAlteredPlan ? ' · AI-Directed' : ''}`
+      : `Hybrid AI Strategy (v${state.currentPlan.version})${aiAlteredPlan ? ' · AI-Directed' : ''}`;
+    explanation = `${aiDecision.situation_summary} Strategic objective: ${aiDecision.strategic_objective}`;
   } else if (lead) {
     const dist = state.districts[lead.districtId];
     if (lead.tool === 'inspect_with_recon') {
@@ -358,20 +535,44 @@ function recordDecisionExplanation(
     explanation = state.currentPlan.summary;
   }
 
+  const evidenceParts: string[] = [];
+  if (recentAlerts.length > 0) evidenceParts.push(recentAlerts[0]);
+  if (lead?.incidentId && state.incidents[lead.incidentId]) {
+    const inc = state.incidents[lead.incidentId];
+    evidenceParts.push(`Severity ${inc.severity}/100 · ${inc.affectedCivilians} civilians · Priority ${inc.priorityScore}/100`);
+  }
+  if (lead?.routePath.length) {
+    evidenceParts.push(`Route: ${lead.routePath.map((id) => state.districts[id]?.code ?? id).join(' → ')}`);
+  }
+
+  const firstTradeoff = aiDecision?.tradeoffs[0];
+  const alternativeConsidered = firstTradeoff
+    ? `${firstTradeoff.alternative} (${firstTradeoff.reason})`
+    : tradeoffNote;
+
   state.decisionExplanations.unshift({
     id: `exp-${state.tick}-${state.currentPlan.version}`,
     tick: state.tick,
     timestamp: formatSimTime(state.tick),
     title,
     explanation,
-    tradeoff: aiReasoning?.fallback ?? tradeoffNote,
-    source: aiReasoning ? 'gemini_ai' : 'deterministic',
+    tradeoff: aiDecision?.fallback_plan?.[0] ?? tradeoffNote,
+    source: aiDecision ? 'gemini_ai' : 'deterministic',
     planVersion: state.currentPlan.version,
     relatedIncidentId: lead?.incidentId,
     relatedUnitId: lead?.unitId,
+    currentObjective: aiDecision?.strategic_objective ?? lead?.targetLabel,
+    previousObjective,
+    evidence: evidenceParts.length > 0 ? evidenceParts.join(' | ') : undefined,
+    selectedAction: lead ? `${lead.tool.replace(/_/g, ' ')} — ${lead.unitName} → ${lead.targetLabel}` : undefined,
+    alternativeConsidered,
+    resourceCostSummary: lead ? formatResourceCostSummary(lead.resourceCost) : undefined,
+    riskLevel: lead?.riskLevel,
+    expectedOutcome: lead?.expectedOutcome,
+    verificationStatus: lead ? 'pending' : undefined,
   });
 
-  if (state.decisionExplanations.length > 25) {
-    state.decisionExplanations.length = 25;
+  if (state.decisionExplanations.length > 30) {
+    state.decisionExplanations.length = 30;
   }
 }

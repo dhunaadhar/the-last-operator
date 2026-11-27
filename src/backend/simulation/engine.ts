@@ -10,11 +10,13 @@ import { appendAuditRecord, verifyAuditChain } from '../audit/hashChain';
 import { pushActivity } from '../tools/gateway';
 import { findEdgeBetween } from './graph';
 import { formatSimTime } from './scenarios';
+import { popDueHiddenEvents } from './unknownCrisis';
 
 export function computeMetrics(state: WorldState): void {
   const incidents = Object.values(state.incidents);
   const completed = incidents.filter((i) => i.status === 'verified');
   const failed = incidents.filter((i) => i.status === 'failed');
+  const deferred = incidents.filter((i) => i.status === 'deferred');
   const remaining = incidents.filter(
     (i) => i.status !== 'verified' && i.status !== 'failed'
   );
@@ -92,11 +94,13 @@ export function computeMetrics(state: WorldState): void {
     objectivesCompleted: completed.length,
     objectivesRemaining: remaining.length,
     objectivesFailed: failed.length,
+    objectivesDeferred: deferred.length,
     civiliansProtected,
     civiliansAtRisk,
     infrastructureRestored: infraRestored,
     infrastructureTotal: criticalInfraDistricts.length,
     resourcesConsumedPct,
+    recoveriesSucceeded: recoveredCount,
     verificationRatePct,
     missionCompletionPct,
     scoreBreakdown,
@@ -123,6 +127,22 @@ export function stepSimulationEnvironment(state: WorldState): {
     runScriptedCollapseEvents(state, environmentalAlerts);
   }
 
+  // 1b. Trigger hidden dynamic events for UNKNOWN CRISIS mode (strictly isolated from agent)
+  if (state.scenarioId === 'unknown_crisis') {
+    const dueHidden = popDueHiddenEvents(state);
+    for (const ev of dueHidden) {
+      const msg = injectDisruption(state, ev.type, 'UNKNOWN_CRISIS', {
+        routeId: ev.targetRouteId,
+        unitId: ev.targetUnitId,
+        districtId: ev.targetDistrictId,
+      });
+      environmentalAlerts.push(msg);
+      if (state.unknownCrisisMeta) {
+        state.unknownCrisisMeta.observedEventCount += 1;
+      }
+    }
+  }
+
   // 2. Chaos Injection automatic disruptor
   if (state.chaosMode.enabled && state.tick >= state.chaosMode.nextTriggerTick) {
     const pool: DisruptionType[] = [
@@ -133,6 +153,8 @@ export function stepSimulationEnvironment(state: WorldState): {
       'supply_shortage',
       'comms_outage',
       'storm_intensification',
+      'infrastructure_degradation',
+      'civilian_population_shift',
     ];
     const idx = (state.seed + state.chaosMode.eventsTriggered * 3 + state.tick) % pool.length;
     const chosen = pool[idx];
@@ -203,6 +225,10 @@ export function stepSimulationEnvironment(state: WorldState): {
           inc.status = 'active';
           inc.assignedUnitId = null;
           inc.retryCount += 1;
+          // Brief cooldown only after repeated transit failures so single-failure recovery stays immediate
+          if (inc.retryCount >= 2) {
+            inc.cooldownUntilTick = state.tick + 2;
+          }
         }
         unit.assignedIncidentId = null;
         unit.recentActions.unshift({
@@ -254,23 +280,24 @@ export function stepSimulationEnvironment(state: WorldState): {
         unit.battery = Math.max(0, unit.battery - drain);
         state.resources.batteryPower = unit.battery;
       } else {
-        const fuelStep = Math.max(1, Math.round(((edge?.fuelCost ?? 5) / Math.max(1, baseTicks))));
+        const fuelStep = Math.max(1, Math.round((edge?.fuelCost ?? 5) / Math.max(1, baseTicks)));
         unit.fuel = Math.max(0, unit.fuel - fuelStep);
         state.resources.fuel = Math.max(0, state.resources.fuel - fuelStep);
       }
 
       if (unit.edgeProgress >= 1 && unit.toDistrictId) {
-        // Arrived at next node!
         unit.currentDistrictId = unit.toDistrictId;
         unit.fromDistrictId = unit.toDistrictId;
         unit.edgeProgress = 0;
 
-        // If recon unit passed over an uncertain/conflicting route, verify it!
-        if (unit.type === 'recon' && edge && (edge.status === 'uncertain' || edge.intelConfidence === 'conflicting')) {
+        if (
+          unit.type === 'recon' &&
+          edge &&
+          (edge.status === 'uncertain' || edge.intelConfidence === 'conflicting')
+        ) {
           resolveReconRouteVerification(state, unit, edge.id);
         }
 
-        // Remove arrived node from remainingPath
         if (unit.remainingPath[0] === unit.currentDistrictId) {
           unit.remainingPath.shift();
         }
@@ -281,7 +308,6 @@ export function stepSimulationEnvironment(state: WorldState): {
           unit.toDistrictId = nextHop;
           unit.activeEdgeId = nextEdge?.id ?? null;
         } else {
-          // Reached final destination!
           unit.toDistrictId = null;
           unit.activeEdgeId = null;
           unit.etaTicks = 0;
@@ -303,8 +329,11 @@ export function stepSimulationEnvironment(state: WorldState): {
 
       if (inc) {
         inc.workRemaining = Math.max(0, inc.workRemaining - 1);
-        // Incremental civilian protection during evacuation/triage
-        if (inc.type === 'evacuation' || inc.type === 'medical_stabilization' || inc.type === 'medical_delivery') {
+        if (
+          inc.type === 'evacuation' ||
+          inc.type === 'medical_stabilization' ||
+          inc.type === 'medical_delivery'
+        ) {
           const chunk = Math.ceil(inc.affectedCivilians / Math.max(1, inc.workTotal));
           inc.civiliansProtected = Math.min(inc.affectedCivilians, inc.civiliansProtected + chunk);
         }
@@ -330,7 +359,13 @@ export function stepSimulationEnvironment(state: WorldState): {
 
   // 6. Refuel idle units stationed at Supply Depot if global fuel permits
   for (const u of Object.values(state.units)) {
-    if (u.type !== 'recon' && u.status === 'idle' && u.currentDistrictId === 'supply_depot' && u.fuel < 50 && state.resources.fuel > 40) {
+    if (
+      u.type !== 'recon' &&
+      u.status === 'idle' &&
+      u.currentDistrictId === 'supply_depot' &&
+      u.fuel < 50 &&
+      state.resources.fuel > 40
+    ) {
       u.fuel = Math.min(u.maxFuel, u.fuel + 15);
     }
   }
@@ -352,15 +387,32 @@ function resolveReconRouteVerification(state: WorldState, unit: OperationalUnit,
   if (!route) return;
   route.intelConfidence = 'verified';
   route.conflictReports = undefined;
-  // Deterministic verification: route_04 is confirmed flooded/hazardous in collapse demo, others confirmed clear
+
   if (route.id === 'route_04' && state.scenarioId === 'the_plan_collapses') {
     route.status = 'blocked';
     route.riskLevel = 'critical';
     route.blockedReason = 'Recon confirmed flash-flood washout across northbound span';
   } else {
-    route.status = 'clear';
-    route.riskLevel = 'moderate';
-    route.blockedReason = undefined;
+    // Deterministic seeded verification for unknown crisis or blackout
+    const hashVal = (state.seed + state.tick + routeId.charCodeAt(routeId.length - 1)) % 3;
+    if (state.scenarioId === 'unknown_crisis' && hashVal === 0) {
+      route.status = 'blocked';
+      route.riskLevel = 'high';
+      route.blockedReason = 'Recon confirmed structural debris blockage';
+    } else {
+      route.status = 'clear';
+      route.riskLevel = 'moderate';
+      route.blockedReason = undefined;
+    }
+  }
+
+  // Update matching recon decision traces
+  for (const trace of state.decisionTraces) {
+    if (trace.targetId === route.id && trace.unitId === unit.id) {
+      trace.executionStatus = 'completed';
+      trace.verificationStatus = 'verified';
+      trace.verificationEvidence = `Aerial telemetry confirmed ${route.label} is ${route.status.toUpperCase()}.`;
+    }
   }
 
   pushActivity(state, {
@@ -382,11 +434,12 @@ function completeUnitFieldOperation(
 
   // Handle recon route inspection without an incident
   if (unit.type === 'recon' && !inc) {
-    // Verify all uncertain routes touching currentDistrictId and mark district verified
     if (dist) dist.intelVerified = true;
     for (const r of Object.values(state.routes)) {
-      if ((r.from === unit.currentDistrictId || r.to === unit.currentDistrictId) &&
-        (r.status === 'uncertain' || r.intelConfidence === 'conflicting')) {
+      if (
+        (r.from === unit.currentDistrictId || r.to === unit.currentDistrictId) &&
+        (r.status === 'uncertain' || r.intelConfidence === 'conflicting')
+      ) {
         resolveReconRouteVerification(state, unit, r.id);
       }
     }
@@ -397,7 +450,6 @@ function completeUnitFieldOperation(
   }
 
   if (inc && dist) {
-    // Deduct mission resources truthfully
     const cost = inc.requiredResources;
     if (cost.medicalSupplies) {
       const used = Math.min(state.resources.medicalSupplies, cost.medicalSupplies);
@@ -413,7 +465,6 @@ function completeUnitFieldOperation(
       unit.repairCapacity = Math.max(0, unit.repairCapacity - used);
     }
 
-    // Mutate environment according to incident type
     if (inc.type === 'power_restoration') {
       dist.backupPowerPct = 96;
       dist.infrastructureHealth = 92;
@@ -436,7 +487,6 @@ function completeUnitFieldOperation(
     } else if (inc.type === 'recon_verification') {
       dist.intelVerified = true;
       inc.civiliansProtected = inc.affectedCivilians;
-      // Also resolve any conflicting routes touching this district
       for (const r of Object.values(state.routes)) {
         if (
           (r.from === dist.id || r.to === dist.id) &&
@@ -457,7 +507,6 @@ function completeUnitFieldOperation(
       inc.civiliansProtected = inc.affectedCivilians;
     }
 
-    // Mark as completed_unverified -> Agent VERIFY phase must verify evidence before marking complete!
     inc.workRemaining = 0;
     inc.status = 'completed_unverified';
     completedIncidentIds.push(inc.id);
@@ -488,21 +537,18 @@ function completeUnitFieldOperation(
 }
 
 function runScriptedCollapseEvents(state: WorldState, alerts: string[]) {
-  // Stage 2: Tick 3 -> Route R03 collapses while Rescue Alpha is en route to Riverside!
   if (state.tick === 3 && state.scriptedDemoStage < 2) {
     state.scriptedDemoStage = 2;
     const msg = injectDisruption(state, 'block_road', 'SCENARIO_EVENT', { routeId: 'route_03' });
     alerts.push(msg);
   }
 
-  // Stage 3: Tick 7 -> North Hospital backup power plunges to critical 18%!
   if (state.tick === 7 && state.scriptedDemoStage < 3) {
     state.scriptedDemoStage = 3;
     const msg = injectDisruption(state, 'critical_power_failure', 'SCENARIO_EVENT');
     alerts.push(msg);
   }
 
-  // Stage 4: Tick 11 -> Conflicting flood intel on Route R04 invalidates direct hospital corridor!
   if (state.tick === 11 && state.scriptedDemoStage < 4) {
     state.scriptedDemoStage = 4;
     const msg = injectDisruption(state, 'conflicting_intel', 'SCENARIO_EVENT', { routeId: 'route_04' });
@@ -513,22 +559,25 @@ function runScriptedCollapseEvents(state: WorldState, alerts: string[]) {
 export function injectDisruption(
   state: WorldState,
   type: DisruptionType,
-  actor: 'COMMANDER' | 'CHAOS_INJECTOR' | 'SCENARIO_EVENT' = 'COMMANDER',
-  options?: { routeId?: string; unitId?: string }
+  actor: 'COMMANDER' | 'CHAOS_INJECTOR' | 'SCENARIO_EVENT' | 'UNKNOWN_CRISIS' = 'COMMANDER',
+  options?: { routeId?: string; unitId?: string; districtId?: string }
 ): string {
   let summary = '';
 
   switch (type) {
     case 'block_road': {
-      // Prefer an edge actively being traversed by a ground unit, or specified routeId, or a clear primary corridor
       let targetRoute = options?.routeId ? state.routes[options.routeId] : undefined;
-      if (!targetRoute) {
+      if (!targetRoute || targetRoute.status !== 'clear') {
         const activeUnitEdge = Object.values(state.units).find(
-          (u) => u.type !== 'recon' && u.status === 'en_route' && u.activeEdgeId && state.routes[u.activeEdgeId]?.status === 'clear'
+          (u) =>
+            u.type !== 'recon' &&
+            u.status === 'en_route' &&
+            u.activeEdgeId &&
+            state.routes[u.activeEdgeId]?.status === 'clear'
         )?.activeEdgeId;
-        if (activeUnitEdge) {
+        if (activeUnitEdge && !options?.routeId) {
           targetRoute = state.routes[activeUnitEdge];
-        } else {
+        } else if (!targetRoute) {
           targetRoute = Object.values(state.routes).find((r) => r.status === 'clear');
         }
       }
@@ -538,19 +587,19 @@ export function injectDisruption(
         targetRoute.blockedReason = 'Structural road collapse & storm debris';
         summary = `ROAD COLLAPSE: ${targetRoute.label} (${state.districts[targetRoute.from].name} ↔ ${state.districts[targetRoute.to].name}) is now impassable.`;
       } else {
-        summary = 'Road collapse injection skipped — no clear corridors available.';
+        summary = 'Road collapse skipped — no clear corridors available.';
       }
       break;
     }
 
     case 'expand_flood': {
       const targetDistrict =
-        state.districts.riverside.floodLevel < 95
+        (options?.districtId && state.districts[options.districtId]) ||
+        (state.districts.riverside.floodLevel < 95
           ? state.districts.riverside
-          : state.districts.west_residential;
+          : state.districts.west_residential);
       targetDistrict.floodLevel = Math.min(98, targetDistrict.floodLevel + 20);
       targetDistrict.riskLevel = 'critical';
-      // Flood adjacent embankment route if clear
       const floodRoute = Object.values(state.routes).find(
         (r) => (r.from === targetDistrict.id || r.to === targetDistrict.id) && r.status === 'clear'
       );
@@ -559,8 +608,14 @@ export function injectDisruption(
         floodRoute.riskLevel = 'high';
       }
       if (state.incidents.inc_riverside_evac && state.incidents.inc_riverside_evac.status !== 'verified') {
-        state.incidents.inc_riverside_evac.severity = Math.min(100, state.incidents.inc_riverside_evac.severity + 12);
-        state.incidents.inc_riverside_evac.timeSensitivity = Math.min(100, state.incidents.inc_riverside_evac.timeSensitivity + 12);
+        state.incidents.inc_riverside_evac.severity = Math.min(
+          100,
+          state.incidents.inc_riverside_evac.severity + 12
+        );
+        state.incidents.inc_riverside_evac.timeSensitivity = Math.min(
+          100,
+          state.incidents.inc_riverside_evac.timeSensitivity + 12
+        );
       }
       summary = `FLOOD EXPANSION: ${targetDistrict.name} flood depth surged to ${targetDistrict.floodLevel}%${floodRoute ? `; ${floodRoute.label} flooded` : ''}.`;
       break;
@@ -571,7 +626,7 @@ export function injectDisruption(
         (options?.unitId && state.units[options.unitId]) ||
         Object.values(state.units).find((u) => u.status === 'en_route' || u.status === 'operating') ||
         Object.values(state.units).find((u) => u.status === 'idle' && u.type !== 'recon');
-      if (targetUnit) {
+      if (targetUnit && targetUnit.status !== 'disabled') {
         const abandonedIncId = targetUnit.assignedIncidentId;
         targetUnit.status = 'disabled';
         targetUnit.disabledReason = 'Drivetrain / electrical fault under storm load';
@@ -625,13 +680,14 @@ export function injectDisruption(
         commsInc.severity = Math.min(100, commsInc.severity + 18);
         commsInc.timeSensitivity = Math.min(100, commsInc.timeSensitivity + 15);
       }
-      summary = 'COMMUNICATIONS OUTAGE: Primary Comms Tower relay dropped to 22% integrity; dispatch telemetry degraded.';
+      summary =
+        'COMMUNICATIONS OUTAGE: Primary Comms Tower relay dropped to 22% integrity; dispatch telemetry degraded.';
       break;
     }
 
     case 'supply_shortage': {
-      const lostMed = Math.min(state.resources.medicalSupplies, 32);
-      const lostFuel = Math.min(state.resources.fuel, 28);
+      const lostMed = Math.min(state.resources.medicalSupplies, 26);
+      const lostFuel = Math.min(state.resources.fuel, 24);
       state.resources.medicalSupplies = Math.max(8, state.resources.medicalSupplies - lostMed);
       state.resources.fuel = Math.max(20, state.resources.fuel - lostFuel);
       summary = `RESOURCE SHORTAGE: Depot storage damaged — lost ${lostMed} medical units and ${lostFuel} fuel units. Reallocation required.`;
@@ -640,7 +696,7 @@ export function injectDisruption(
 
     case 'conflicting_intel': {
       let targetRoute = options?.routeId ? state.routes[options.routeId] : undefined;
-      if (!targetRoute) {
+      if (!targetRoute || targetRoute.status !== 'clear') {
         targetRoute =
           state.routes.route_04.status === 'clear'
             ? state.routes.route_04
@@ -661,26 +717,40 @@ export function injectDisruption(
       break;
     }
 
-    case 'new_emergency': {
-      const id = `inc_emerg_${state.tick}`;
-      const candidateDistricts = ['west_residential', 'water_treatment', 'industrial_zone', 'east_residential'];
-      const distId = candidateDistricts[state.tick % candidateDistricts.length];
+    case 'new_emergency':
+    case 'secondary_incident': {
+      const isSecondary = type === 'secondary_incident';
+      const id = `inc_${isSecondary ? 'sec' : 'emerg'}_${state.tick}_${Object.keys(state.incidents).length}`;
+      const candidateDistricts = [
+        'west_residential',
+        'water_treatment',
+        'industrial_zone',
+        'east_residential',
+      ];
+      const distId =
+        options?.districtId && state.districts[options.districtId]
+          ? options.districtId
+          : candidateDistricts[(state.tick + state.seed) % candidateDistricts.length];
       const dist = state.districts[distId];
       dist.riskLevel = 'high';
       state.incidents[id] = {
         id,
-        title: `Urgent Extraction — ${dist.name}`,
-        description: `Secondary storm collapse trapped 65 civilians inside ${dist.name} shelter block.`,
-        type: 'evacuation',
+        title: isSecondary
+          ? `Secondary Triage Surge — ${dist.name}`
+          : `Urgent Extraction — ${dist.name}`,
+        description: isSecondary
+          ? `Secondary storm impact injured 55 residents inside ${dist.name} requiring rapid stabilization.`
+          : `Secondary storm collapse trapped 65 civilians inside ${dist.name} shelter block.`,
+        type: isSecondary ? 'medical_stabilization' : 'evacuation',
         districtId: distId,
-        severity: 89,
-        affectedCivilians: 65,
+        severity: isSecondary ? 82 : 89,
+        affectedCivilians: isSecondary ? 55 : 65,
         civiliansProtected: 0,
-        timeSensitivity: 88,
+        timeSensitivity: isSecondary ? 80 : 88,
         deadlineTick: state.tick + 28,
         infrastructureCriticality: 62,
-        requiredUnitTypes: ['rescue', 'medical'],
-        requiredResources: { fuel: 8 },
+        requiredUnitTypes: isSecondary ? ['medical', 'logistics'] : ['rescue', 'medical'],
+        requiredResources: isSecondary ? { fuel: 8, medicalSupplies: 14 } : { fuel: 8 },
         status: 'active',
         assignedUnitId: null,
         workTotal: 4,
@@ -692,13 +762,54 @@ export function injectDisruption(
         cooldownUntilTick: 0,
         createdAtTick: state.tick,
       };
-      summary = `NEW EMERGENCY: Structural collapse in ${dist.name} — 65 civilians require urgent extraction.`;
+      summary = `${isSecondary ? 'SECONDARY INCIDENT' : 'NEW EMERGENCY'}: ${state.incidents[id].title} (${state.incidents[id].affectedCivilians} civilians).`;
       break;
     }
 
     case 'storm_intensification': {
       state.stormIntensity = Math.min(5, state.stormIntensity + 1);
       summary = `STORM INTENSIFICATION: Category escalated to Level ${state.stormIntensity}/5. Unit speeds reduced and power drain accelerated.`;
+      break;
+    }
+
+    case 'civilian_population_shift': {
+      const targetInc =
+        Object.values(state.incidents).find((i) => i.status === 'active' || i.status === 'in_progress') ??
+        Object.values(state.incidents)[0];
+      if (targetInc && targetInc.status !== 'verified') {
+        const added = 45;
+        targetInc.affectedCivilians += added;
+        targetInc.severity = Math.min(100, targetInc.severity + 10);
+        summary = `CIVILIAN POPULATION SHIFT: +${added} displaced residents converged at ${state.districts[targetInc.districtId]?.name ?? targetInc.districtId} (${targetInc.title}).`;
+      } else {
+        summary = 'Civilian shelter redistribution noted across municipal hubs.';
+      }
+      break;
+    }
+
+    case 'infrastructure_degradation': {
+      const distId =
+        options?.districtId && state.districts[options.districtId]
+          ? options.districtId
+          : 'water_treatment';
+      const dist = state.districts[distId];
+      dist.infrastructureHealth = Math.max(25, dist.infrastructureHealth - 22);
+      dist.riskLevel = dist.infrastructureHealth <= 45 ? 'critical' : 'high';
+      summary = `INFRASTRUCTURE DEGRADATION: ${dist.name} structural health dropped to ${dist.infrastructureHealth}%.`;
+      break;
+    }
+
+    case 'route_reopening': {
+      const blocked = Object.values(state.routes).find((r) => r.status === 'blocked');
+      if (blocked) {
+        blocked.status = 'clear';
+        blocked.riskLevel = 'moderate';
+        blocked.blockedReason = undefined;
+        blocked.intelConfidence = 'verified';
+        summary = `ROUTE REOPENED: Municipal crews cleared debris on ${blocked.label}; corridor reopened for transit.`;
+      } else {
+        summary = 'Route inspection confirmed existing clear corridors remain passable.';
+      }
       break;
     }
   }
@@ -708,7 +819,7 @@ export function injectDisruption(
 
   pushActivity(state, {
     category: 'threat',
-    severity: 'critical',
+    severity: type === 'route_reopening' ? 'info' : 'critical',
     code: type.toUpperCase(),
     message: `[${actor}] ${summary}`,
   });
@@ -745,7 +856,6 @@ export function triggerEmergencyKillSwitch(state: WorldState, reason: string): v
   state.previousAgentState = state.agentState;
   state.agentState = 'EMERGENCY_STOPPED';
 
-  // Put all active units into safe-stop state and cancel pending plan actions
   for (const unit of Object.values(state.units)) {
     if (unit.status === 'en_route' || unit.status === 'operating' || unit.status === 'assigned') {
       unit.status = 'idle';
@@ -763,7 +873,11 @@ export function triggerEmergencyKillSwitch(state: WorldState, reason: string): v
     }
   }
   for (const action of state.currentPlan.actions) {
-    if (action.status === 'planned' || action.status === 'executing' || action.status === 'awaiting_approval') {
+    if (
+      action.status === 'planned' ||
+      action.status === 'executing' ||
+      action.status === 'awaiting_approval'
+    ) {
       action.status = 'cancelled';
     }
   }
@@ -849,6 +963,16 @@ export function generateMissionReport(state: WorldState): MissionReport {
     }));
 
   const lessonsLearned: string[] = [];
+  if (state.aiInfluence.alteredExecutionCount > 0) {
+    lessonsLearned.push(
+      `AI Strategic Engine materially altered executable mission actions ${state.aiInfluence.alteredExecutionCount} time(s) under deterministic policy validation.`
+    );
+  }
+  if (state.aiInfluence.rejectedProposals > 0) {
+    lessonsLearned.push(
+      `Policy Gateway rejected ${state.aiInfluence.rejectedProposals} unsafe/invalid AI proposal(s) and adapted ${state.aiInfluence.adaptedFromRejection} via rejection feedback.`
+    );
+  }
   if (state.metrics.replans > 0) {
     lessonsLearned.push(
       `Agent executed ${state.metrics.replans} autonomous replan(s) in response to dynamic infrastructure disruptions without operator micromanagement.`
@@ -870,7 +994,9 @@ export function generateMissionReport(state: WorldState): MissionReport {
     );
   }
   if (lessonsLearned.length === 0) {
-    lessonsLearned.push('All planned actions completed within initial resource reserves and verification criteria.');
+    lessonsLearned.push(
+      'All planned actions completed within initial resource reserves and verification criteria.'
+    );
   }
 
   const chainCheck = verifyAuditChain(state.auditLog);
@@ -884,7 +1010,7 @@ export function generateMissionReport(state: WorldState): MissionReport {
     durationFormatted: formatSimTime(state.tick),
     finalState: state.agentState,
     initialConditions: [
-      `Seeded city Vesper (${state.seed}) — ${Object.keys(state.districts).length} districts, ${Object.keys(state.routes).length} routes`,
+      `Seeded city Vesper (${state.seed}${state.difficulty ? `, ${state.difficulty}` : ''}) — ${Object.keys(state.districts).length} districts, ${Object.keys(state.routes).length} routes`,
       `Initial resources: Fuel ${init.fuel}, Medical ${init.medicalSupplies}, Food ${init.food}, Engineering ${init.engineeringCapacity}, Recon Battery ${init.batteryPower}`,
       `5 operational units deployed (Alpha Rescue, Bravo Medical, Charlie Logistics, Delta Engineering, Echo Recon)`,
     ],
@@ -931,6 +1057,8 @@ export function generateMissionReport(state: WorldState): MissionReport {
     recoveryEvents: state.recoveryEvents,
     totalReplans: state.metrics.replans,
     keyDecisions: state.decisionExplanations.slice(0, 10),
+    decisionTraces: state.decisionTraces.slice(0, 15),
+    aiInfluence: { ...state.aiInfluence },
     humanDirectives: state.directives,
     safetyInterventions: state.safetyInterventions,
     killSwitchActivated: state.killSwitch.active,

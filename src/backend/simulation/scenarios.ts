@@ -1,4 +1,5 @@
 import type {
+  CrisisDifficulty,
   District,
   GlobalResources,
   Incident,
@@ -8,6 +9,7 @@ import type {
   WorldState,
 } from '../../shared/types';
 import { appendAuditRecord } from '../audit/hashChain';
+import { generateUnknownCrisisIncidentsAndSchedule } from './unknownCrisis';
 
 export function formatSimTime(tick: number): string {
   const totalMinutes = tick * 2; // 1 tick = 2 simulated minutes
@@ -184,6 +186,7 @@ function createBaseDistricts(): Record<string, District> {
 
 function createBaseRoutes(scenarioId: ScenarioId): Record<string, RouteEdge> {
   const isCollapseDemo = scenarioId === 'the_plan_collapses';
+  const isUnknown = scenarioId === 'unknown_crisis';
   return {
     route_01: {
       id: 'route_01',
@@ -229,10 +232,13 @@ function createBaseRoutes(scenarioId: ScenarioId): Record<string, RouteEdge> {
       distance: 3.4,
       baseTravelTicks: 3,
       fuelCost: 4,
-      status: isCollapseDemo ? 'clear' : 'blocked',
-      riskLevel: isCollapseDemo ? 'moderate' : 'critical',
+      status: isCollapseDemo || isUnknown ? 'clear' : 'blocked',
+      riskLevel: isCollapseDemo || isUnknown ? 'moderate' : 'critical',
       intelConfidence: 'verified',
-      blockedReason: isCollapseDemo ? undefined : 'Downed transmission pylon across northbound lanes',
+      blockedReason:
+        isCollapseDemo || isUnknown
+          ? undefined
+          : 'Downed transmission pylon across northbound lanes',
     },
     route_05: {
       id: 'route_05',
@@ -290,10 +296,13 @@ function createBaseRoutes(scenarioId: ScenarioId): Record<string, RouteEdge> {
       distance: 4.5,
       baseTravelTicks: 4,
       fuelCost: 6,
-      status: isCollapseDemo ? 'clear' : 'blocked',
-      riskLevel: isCollapseDemo ? 'moderate' : 'high',
+      status: isCollapseDemo || isUnknown ? 'clear' : 'blocked',
+      riskLevel: isCollapseDemo || isUnknown ? 'moderate' : 'high',
       intelConfidence: 'verified',
-      blockedReason: isCollapseDemo ? undefined : 'Collapsed overpass girder blocking transit lane',
+      blockedReason:
+        isCollapseDemo || isUnknown
+          ? undefined
+          : 'Collapsed overpass girder blocking transit lane',
     },
     route_10: {
       id: 'route_10',
@@ -756,12 +765,24 @@ function createIncidents(scenarioId: ScenarioId): Record<string, Incident> {
   };
 }
 
+export interface CreateWorldOptions {
+  seed?: number;
+  difficulty?: CrisisDifficulty;
+}
+
 export function createInitialWorldState(
   scenarioId: ScenarioId = 'operation_blackout',
-  aiConfigured = false
+  aiConfigured = false,
+  options: CreateWorldOptions = {}
 ): WorldState {
   const isCollapseDemo = scenarioId === 'the_plan_collapses';
-  const seed = isCollapseDemo ? 40921 : 202611;
+  const isUnknown = scenarioId === 'unknown_crisis';
+  const difficulty: CrisisDifficulty = options.difficulty ?? 'standard';
+  const seed = isUnknown
+    ? (options.seed ?? Math.floor(10000 + Math.random() * 89999))
+    : isCollapseDemo
+      ? 40921
+      : 202611;
 
   const initialResources: GlobalResources = {
     fuel: 220,
@@ -779,13 +800,24 @@ export function createInitialWorldState(
   };
 
   const state: WorldState = {
-    missionId: isCollapseDemo ? 'OP-COLLAPSE-01' : 'OP-BLACKOUT-09',
+    missionId: isUnknown
+      ? `OP-UNKNOWN-${String(seed).slice(-4)}`
+      : isCollapseDemo
+        ? 'OP-COLLAPSE-01'
+        : 'OP-BLACKOUT-09',
     scenarioId,
-    scenarioName: isCollapseDemo ? 'THE PLAN COLLAPSES' : 'OPERATION: BLACKOUT',
-    missionObjective: isCollapseDemo
-      ? 'Evacuate Riverside, restore North Hospital power, deliver medical supplies, and protect Central District communications despite cascading infrastructure failures.'
-      : 'Stabilize Vesper, protect highest-risk populations, restore hospital power and communications, and deliver critical supplies within strict resource and safety limits.',
+    scenarioName: isUnknown
+      ? 'UNKNOWN CRISIS'
+      : isCollapseDemo
+        ? 'THE PLAN COLLAPSES'
+        : 'OPERATION: BLACKOUT',
+    missionObjective: isUnknown
+      ? 'Stabilize Vesper under unpredictable, unannounced disruptions. Future crises are unknown to the agent and must be detected, replanned, and verified live.'
+      : isCollapseDemo
+        ? 'Evacuate Riverside, restore North Hospital power, deliver medical supplies, and protect Central District communications despite cascading infrastructure failures.'
+        : 'Stabilize Vesper, protect highest-risk populations, restore hospital power and communications, and deliver critical supplies within strict resource and safety limits.',
     seed,
+    difficulty: isUnknown ? difficulty : undefined,
     tick: 0,
     maxTicks: 90,
     simSpeed: 1,
@@ -812,7 +844,7 @@ export function createInitialWorldState(
     districts: createBaseDistricts(),
     routes: createBaseRoutes(scenarioId),
     units: createBaseUnits(),
-    incidents: createIncidents(scenarioId),
+    incidents: isUnknown ? {} : createIncidents(scenarioId),
     resources: { ...initialResources },
     initialResources: { ...initialResources },
     currentPlan: {
@@ -823,21 +855,23 @@ export function createInitialWorldState(
       source: 'deterministic_engine',
     },
     decisionExplanations: [],
+    decisionTraces: [],
+    rejectionFeedback: [],
+    recentPlanSignatures: [],
+    planOscillationCount: 0,
+    aiInfluence: {
+      totalProposals: 0,
+      validatedProposals: 0,
+      rejectedProposals: 0,
+      hallucinationRejections: 0,
+      adaptedFromRejection: 0,
+      alteredExecutionCount: 0,
+      deterministicFallbackCount: 0,
+    },
     recoveryEvents: [],
     pendingApprovals: [],
     directives: [],
-    activityStream: [
-      {
-        id: 'act-init',
-        tick: 0,
-        simTime: formatSimTime(0),
-        wallTime: new Date().toLocaleTimeString('en-US', { hour12: false }),
-        category: 'agent_decision',
-        severity: 'info',
-        code: 'SYSTEM_INITIALIZED',
-        message: `${isCollapseDemo ? 'Preset scenario THE PLAN COLLAPSES' : 'Default mission OPERATION: BLACKOUT'} loaded (seed ${seed}). Ready for autonomous execution.`,
-      },
-    ],
+    activityStream: [],
     auditLog: [],
     auditChainValid: true,
     replaySnapshots: [],
@@ -848,19 +882,25 @@ export function createInitialWorldState(
       mode: aiConfigured ? 'gemini_hybrid' : 'deterministic_fallback',
       lastCallTick: null,
       lastCallStatus: aiConfigured ? 'idle' : 'fallback_no_key',
+      lastErrorClass: aiConfigured ? 'none' : 'no_key',
       totalCalls: 0,
+      successfulCalls: 0,
+      failedCalls: 0,
     },
     metrics: {
       objectivesCompleted: 0,
-      objectivesRemaining: isCollapseDemo ? 4 : 5,
+      objectivesRemaining: 0,
       objectivesFailed: 0,
+      objectivesDeferred: 0,
       civiliansProtected: 0,
-      civiliansAtRisk: isCollapseDemo ? 455 : 530,
+      civiliansAtRisk: 0,
       infrastructureRestored: 0,
       infrastructureTotal: 3,
       resourcesConsumedPct: 0,
       failedActions: 0,
+      invalidActionsRejected: 0,
       recoveryActions: 0,
+      recoveriesSucceeded: 0,
       replans: 0,
       verificationsPassed: 0,
       verificationsAttempted: 0,
@@ -882,11 +922,41 @@ export function createInitialWorldState(
     missionReport: null,
   };
 
+  if (isUnknown) {
+    const gen = generateUnknownCrisisIncidentsAndSchedule(state, seed, difficulty);
+    // Note: Only initial/observed metadata is stored on WorldState — NEVER future events!
+    state.unknownCrisisMeta = {
+      seed,
+      difficulty,
+      initialConditionsSummary: gen.initialConditionsSummary,
+      observedEventCount: 0,
+      initialIncidentDistribution: gen.initialDistribution,
+      simultaneousEventsEnabled: difficulty !== 'standard',
+    };
+  }
+
+  const incidentList = Object.values(state.incidents);
+  state.metrics.objectivesRemaining = incidentList.length;
+  state.metrics.civiliansAtRisk = incidentList.reduce((s, i) => s + i.affectedCivilians, 0);
+
+  state.activityStream.push({
+    id: 'act-init',
+    tick: 0,
+    simTime: formatSimTime(0),
+    wallTime: new Date().toLocaleTimeString('en-US', { hour12: false }),
+    category: 'agent_decision',
+    severity: 'info',
+    code: 'SYSTEM_INITIALIZED',
+    message: isUnknown
+      ? `UNKNOWN CRISIS loaded (seed ${seed}, difficulty: ${difficulty.toUpperCase()}). ${state.unknownCrisisMeta?.initialConditionsSummary}. Future disruptions are hidden from the agent.`
+      : `${isCollapseDemo ? 'Preset scenario THE PLAN COLLAPSES' : 'Default mission OPERATION: BLACKOUT'} loaded (seed ${seed}). Ready for autonomous execution.`,
+  });
+
   appendAuditRecord(state.auditLog, {
     simTick: 0,
     agentCycle: 0,
     eventType: 'MISSION_INITIALIZED',
-    observation: `Loaded ${state.scenarioName} with ${Object.keys(state.incidents).length} active emergencies and 5 operational units.`,
+    observation: `Loaded ${state.scenarioName} (seed ${seed}) with ${incidentList.length} active emergencies and 5 operational units.`,
     decision: 'Standby for commander start trigger',
     action: 'initialize_world',
     target: state.missionId,

@@ -1,25 +1,35 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle,
+  BarChart3,
+  Check,
   CloudLightning,
+  Copy,
+  Dices,
   Flame,
-  RadioTower,
+  RotateCcw,
   Send,
+  ShieldAlert,
   ShieldCheck,
-  Truck,
-  Waves,
-  ZapOff,
+  Shuffle,
 } from 'lucide-react';
 import type {
+  CrisisDifficulty,
   DisruptionType,
   MissionMode,
   ScenarioId,
   WorldState,
 } from '../shared/types';
 
+export type WorkspaceView = 'simulation' | 'benchmark' | 'stress';
+
 interface ControlSidebarProps {
   state: WorldState;
-  onStartScenario: (scenarioId: ScenarioId) => void;
+  activeView: WorkspaceView;
+  onSelectView: (view: WorkspaceView) => void;
+  onStartScenario: (
+    scenarioId: ScenarioId,
+    options?: { seed?: number; difficulty?: CrisisDifficulty }
+  ) => void;
   onSetSpeed: (speed: 1 | 2 | 4 | 8) => void;
   onSetMode: (mode: MissionMode) => void;
   onToggleApprovalGate: (enabled: boolean) => void;
@@ -45,16 +55,19 @@ const DISRUPTION_BUTTONS: Array<{
   { type: 'block_road', label: 'Block Road' },
   { type: 'expand_flood', label: 'Expand Flood' },
   { type: 'disable_unit', label: 'Disable Unit' },
-  { type: 'critical_power_failure', label: 'Hospital Power Crisis' },
+  { type: 'critical_power_failure', label: 'Hospital Power' },
   { type: 'comms_outage', label: 'Comms Outage' },
   { type: 'supply_shortage', label: 'Supply Shortage' },
   { type: 'conflicting_intel', label: 'Conflicting Intel' },
   { type: 'new_emergency', label: 'New Emergency' },
   { type: 'storm_intensification', label: 'Intensify Storm' },
+  { type: 'route_reopening', label: 'Reopen Route' },
 ];
 
 export const ControlSidebar: React.FC<ControlSidebarProps> = ({
   state,
+  activeView,
+  onSelectView,
   onStartScenario,
   onSetSpeed,
   onSetMode,
@@ -66,6 +79,9 @@ export const ControlSidebar: React.FC<ControlSidebarProps> = ({
 }) => {
   const [directiveInput, setDirectiveInput] = useState('');
   const [chaosInterval, setChaosInterval] = useState<number>(state.chaosMode.intervalTicks || 10);
+  const [seedInput, setSeedInput] = useState<string>(String(state.seed || 742913));
+  const [difficulty, setDifficulty] = useState<CrisisDifficulty>(state.difficulty ?? 'standard');
+  const [copiedSeed, setCopiedSeed] = useState(false);
 
   const handleDirectiveSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,6 +89,29 @@ export const ControlSidebar: React.FC<ControlSidebarProps> = ({
     if (!text) return;
     onIssueDirective(text);
     setDirectiveInput('');
+  };
+
+  const handleGenerateUnknownCrisis = () => {
+    const freshSeed = Math.floor(100000 + Math.random() * 899999);
+    setSeedInput(String(freshSeed));
+    onSelectView('simulation');
+    onStartScenario('unknown_crisis', { seed: freshSeed, difficulty });
+  };
+
+  const handleReplaySeed = () => {
+    const parsedSeed = Math.max(1, Math.min(2147483647, Math.floor(Number(seedInput) || state.seed || 742913)));
+    setSeedInput(String(parsedSeed));
+    onSelectView('simulation');
+    onStartScenario('unknown_crisis', { seed: parsedSeed, difficulty });
+  };
+
+  const handleCopySeed = () => {
+    const val = String(state.seed);
+    if (navigator.clipboard) {
+      void navigator.clipboard.writeText(val);
+    }
+    setCopiedSeed(true);
+    setTimeout(() => setCopiedSeed(false), 1500);
   };
 
   const res = state.resources;
@@ -88,23 +127,26 @@ export const ControlSidebar: React.FC<ControlSidebarProps> = ({
   const isKilled = state.killSwitch.active;
 
   return (
-    <aside className="w-[304px] shrink-0 bg-[#0D1017] border-r border-[#1E2534] flex flex-col overflow-y-auto divide-y divide-[#1A2130]">
-      {/* 1. Mission Scenario & Speed */}
+    <aside className="w-[308px] shrink-0 bg-[#0D1017] border-r border-[#1E2534] flex flex-col overflow-y-auto divide-y divide-[#1A2130]">
+      {/* 1. Mission & Evaluation Mode Selector */}
       <section className="p-3.5 space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold text-slate-200 tracking-wide">
-            Mission Scenario
+            Mission & Evaluation Modes
           </h2>
-          <span className="text-[11px] font-mono text-slate-500">
+          <span className="text-[11px] font-mono text-slate-500 tabular-nums">
             SEED {state.seed}
           </span>
         </div>
 
         <div className="grid grid-cols-1 gap-1.5">
           <button
-            onClick={() => onStartScenario('operation_blackout')}
+            onClick={() => {
+              onSelectView('simulation');
+              onStartScenario('operation_blackout');
+            }}
             className={`px-3 py-2 text-left border transition-colors cursor-pointer ${
-              state.scenarioId === 'operation_blackout'
+              activeView === 'simulation' && state.scenarioId === 'operation_blackout'
                 ? 'bg-[#141D2D] border-cyan-500/60 text-white'
                 : 'bg-[#111520] border-[#1F2737] text-slate-300 hover:border-slate-600'
             }`}
@@ -119,9 +161,12 @@ export const ControlSidebar: React.FC<ControlSidebarProps> = ({
           </button>
 
           <button
-            onClick={() => onStartScenario('the_plan_collapses')}
+            onClick={() => {
+              onSelectView('simulation');
+              onStartScenario('the_plan_collapses');
+            }}
             className={`px-3 py-2 text-left border transition-colors cursor-pointer ${
-              state.scenarioId === 'the_plan_collapses'
+              activeView === 'simulation' && state.scenarioId === 'the_plan_collapses'
                 ? 'bg-[#211A10] border-amber-500/70 text-amber-100'
                 : 'bg-[#14161D] border-amber-500/30 text-amber-200 hover:border-amber-500/60'
             }`}
@@ -137,6 +182,116 @@ export const ControlSidebar: React.FC<ControlSidebarProps> = ({
               Cascading road collapse, ICU power crisis, and intel conflict requiring live replanning.
             </p>
           </button>
+
+          {/* Unknown Crisis Mode */}
+          <div
+            className={`p-2.5 border space-y-2 transition-colors ${
+              activeView === 'simulation' && state.scenarioId === 'unknown_crisis'
+                ? 'bg-[#131826] border-cyan-400/70 text-white'
+                : 'bg-[#111520] border-[#1F2737] text-slate-300'
+            }`}
+          >
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="flex items-center gap-1.5">
+                <Dices className="w-3.5 h-3.5 text-cyan-400" />
+                Unknown Crisis
+              </span>
+              <span className="font-mono text-[10px] text-cyan-400">UNSEEN EVENTS</span>
+            </div>
+            <p className="text-[11px] text-slate-400 leading-snug">
+              Seeded procedural crisis with hidden future events strictly isolated from agent memory.
+            </p>
+
+            {/* Difficulty selector */}
+            <div className="grid grid-cols-3 border border-[#232B3D] bg-[#0A0D13] text-[10px] font-mono">
+              {(['standard', 'severe', 'extreme'] as CrisisDifficulty[]).map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setDifficulty(d)}
+                  className={`py-1 uppercase cursor-pointer ${
+                    difficulty === d
+                      ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
+
+            {/* Seed input + actions */}
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                value={seedInput}
+                onChange={(e) => setSeedInput(e.target.value)}
+                aria-label="Crisis Seed"
+                className="flex-1 min-w-0 px-2 py-1 text-[11px] font-mono bg-[#090B10] border border-[#232B3D] text-slate-100 tabular-nums focus:outline-none focus:border-cyan-500"
+              />
+              <button
+                onClick={handleReplaySeed}
+                title="Run or replay this exact seed"
+                className="px-2 py-1 text-[10px] font-mono bg-[#182131] border border-[#28354D] text-cyan-300 hover:bg-[#202C42] cursor-pointer whitespace-nowrap"
+              >
+                <RotateCcw className="w-3 h-3 inline mr-1" />
+                Run Seed
+              </button>
+              <button
+                onClick={handleGenerateUnknownCrisis}
+                title="Generate a fresh unseen crisis seed"
+                className="px-2 py-1 text-[10px] font-mono bg-cyan-500/20 border border-cyan-500/50 text-cyan-200 hover:bg-cyan-500/30 cursor-pointer"
+              >
+                <Shuffle className="w-3 h-3" />
+              </button>
+              <button
+                onClick={handleCopySeed}
+                title="Copy current seed"
+                className="px-1.5 py-1 text-[10px] bg-[#141924] border border-[#242C3D] text-slate-300 hover:text-white cursor-pointer"
+              >
+                {copiedSeed ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+              </button>
+            </div>
+
+            {state.scenarioId === 'unknown_crisis' && state.unknownCrisisMeta && (
+              <div className="pt-1.5 border-t border-[#1E2637] text-[10px] font-mono text-slate-400 flex items-center justify-between tabular-nums">
+                <span>DIFF {state.unknownCrisisMeta.difficulty.toUpperCase()}</span>
+                <span>EVENTS OBSERVED: {state.unknownCrisisMeta.observedEventCount}</span>
+              </div>
+            )}
+          </div>
+
+          {/* Evaluation Views: Baseline Comparison & Stress Test */}
+          <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+            <button
+              onClick={() => onSelectView(activeView === 'benchmark' ? 'simulation' : 'benchmark')}
+              className={`px-2.5 py-2 text-left border transition-colors cursor-pointer ${
+                activeView === 'benchmark'
+                  ? 'bg-[#13202E] border-cyan-400 text-cyan-200'
+                  : 'bg-[#111520] border-[#1F2737] text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                <BarChart3 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span className="truncate">Benchmark</span>
+              </div>
+              <div className="text-[10px] text-slate-400 mt-0.5">vs. Baseline</div>
+            </button>
+
+            <button
+              onClick={() => onSelectView(activeView === 'stress' ? 'simulation' : 'stress')}
+              className={`px-2.5 py-2 text-left border transition-colors cursor-pointer ${
+                activeView === 'stress'
+                  ? 'bg-[#211A10] border-amber-400 text-amber-200'
+                  : 'bg-[#111520] border-[#1F2737] text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+                <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">Stress Test</span>
+              </div>
+              <div className="text-[10px] text-slate-400 mt-0.5">24 Edge Cases</div>
+            </button>
+          </div>
         </div>
 
         {/* Simulation Speed */}

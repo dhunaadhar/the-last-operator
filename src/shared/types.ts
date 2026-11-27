@@ -14,7 +14,9 @@ export type AgentState =
 
 export type MissionMode = 'autonomous' | 'command' | 'crisis';
 
-export type ScenarioId = 'operation_blackout' | 'the_plan_collapses';
+export type ScenarioId = 'operation_blackout' | 'the_plan_collapses' | 'unknown_crisis';
+
+export type CrisisDifficulty = 'standard' | 'severe' | 'extreme';
 
 export type UnitType = 'rescue' | 'medical' | 'logistics' | 'engineering' | 'recon';
 
@@ -57,6 +59,16 @@ export type IncidentStatus =
   | 'verified'
   | 'failed'
   | 'deferred';
+
+export type FailureClassification =
+  | 'route_collapse'
+  | 'unit_disabled'
+  | 'resource_exhausted'
+  | 'policy_rejected'
+  | 'plan_oscillation'
+  | 'dependency_blocked'
+  | 'intel_conflict'
+  | 'infeasible_objective';
 
 export interface District {
   id: string;
@@ -166,6 +178,8 @@ export interface Incident {
   verifiedAtTick?: number;
   verificationEvidence?: string;
   failureReason?: string;
+  aiPriorityOverride?: number;
+  aiPriorityReason?: string;
 }
 
 export interface GlobalResources {
@@ -214,6 +228,8 @@ export interface PlanAction {
   unitName: string;
   incidentId?: string;
   routePath: string[];
+  preferredRouteId?: string;
+  avoidRouteIds?: string[];
   reason: string;
   priority: number;
   resourceCost: ResourceCost;
@@ -222,6 +238,7 @@ export interface PlanAction {
   dependencies: string[];
   riskLevel: RiskLevel;
   verificationCriteria: string;
+  origin?: 'gemini_ai' | 'deterministic' | 'policy_adapted';
   status: 'planned' | 'awaiting_approval' | 'executing' | 'completed' | 'failed' | 'invalidated' | 'cancelled';
 }
 
@@ -229,9 +246,11 @@ export interface MissionPlan {
   version: number;
   createdAtTick: number;
   summary: string;
+  strategicObjective?: string;
   actions: PlanAction[];
   invalidationReason?: string;
   source: 'hybrid_ai' | 'deterministic_engine';
+  planSignature?: string;
 }
 
 export interface DecisionExplanation {
@@ -240,6 +259,15 @@ export interface DecisionExplanation {
   timestamp: string;
   title: string;
   explanation: string;
+  currentObjective?: string;
+  previousObjective?: string;
+  evidence?: string;
+  selectedAction?: string;
+  alternativeConsidered?: string;
+  resourceCostSummary?: string;
+  riskLevel?: RiskLevel;
+  expectedOutcome?: string;
+  verificationStatus?: 'pending' | 'verified' | 'failed';
   tradeoff?: string;
   source: 'gemini_ai' | 'deterministic';
   planVersion: number;
@@ -252,13 +280,17 @@ export interface RecoveryEvent {
   sequenceNumber: number;
   tick: number;
   timestamp: string;
+  failureClass?: FailureClassification;
   cause: string;
+  diagnosis?: string;
   originalAction: string;
   affectedObjectiveId?: string;
   affectedUnitId?: string;
+  retryBudgetUsed?: number;
   steps: string[];
   status: 'detecting' | 'replanning' | 'executing' | 'recovered' | 'unrecoverable';
   resolvedAtTick?: number;
+  verificationStatus?: 'pending' | 'verified' | 'unverified';
 }
 
 export type ActivityCategory =
@@ -334,26 +366,107 @@ export interface HumanDirective {
   active: boolean;
 }
 
-export interface AIReasoningResponse {
-  observation_summary: string;
-  situation_assessment: string;
-  priority_changes: Array<{
-    objective: string;
-    reason: string;
-  }>;
-  plan: Array<{
-    action: string;
-    target: string;
-    unit: string;
-    reason: string;
-  }>;
-  risk_assessment: {
-    level: RiskLevel;
-    reason: string;
-  };
-  verification_required: boolean;
-  fallback: string;
+// Upgraded AI Strategic Decision Schema (Section 3.2)
+export type AIProposedActionType =
+  | 'inspect_route'
+  | 'evacuate_civilians'
+  | 'deliver_supplies'
+  | 'repair_infrastructure'
+  | 'clear_route'
+  | 'reassign_unit'
+  | 'dispatch_unit'
+  | 'cancel_action';
+
+export interface AIProposedAction {
+  action_type: AIProposedActionType;
+  unit_id: string;
+  target_id: string; // incident_id, route_id, or district_id
+  route_preference?: string; // optional preferred route_id or 'avoid:<route_id>'
+  priority: number; // 1..100 (or 1..10 rank)
+  rationale: string;
+  estimated_resource_cost: ResourceCost;
+  dependencies: string[];
+  risk_level: 'low' | 'medium' | 'moderate' | 'high' | 'critical';
+  expected_outcome: string;
+  verification_conditions: string[];
 }
+
+export interface AIStrategicDecision {
+  situation_summary: string;
+  strategic_objective: string;
+  priority_changes: Array<{
+    incident_id: string;
+    priority: number;
+    reason: string;
+  }>;
+  actions: AIProposedAction[];
+  deferred_objectives: Array<{
+    incident_id: string;
+    reason: string;
+  }>;
+  tradeoffs: Array<{
+    decision: string;
+    alternative: string;
+    reason: string;
+  }>;
+  uncertainties: string[];
+  fallback_plan: string[];
+  replan_required: boolean;
+}
+
+// Kept as alias for compatibility
+export type AIReasoningResponse = AIStrategicDecision;
+
+export interface AIProposalDecisionTrace {
+  id: string;
+  tick: number;
+  simTime: string;
+  source: 'gemini_ai' | 'deterministic';
+  proposalSummary: string;
+  actionType?: string;
+  unitId?: string;
+  targetId?: string;
+  rationale: string;
+  policyStatus: 'validated' | 'rejected' | 'awaiting_approval' | 'adapted';
+  policyReason?: string;
+  adaptedActionSummary?: string;
+  executionStatus: 'pending' | 'executing' | 'completed' | 'failed' | 'skipped';
+  verificationStatus: 'pending' | 'verified' | 'unverified' | 'not_applicable';
+  verificationEvidence?: string;
+  differsFromDeterministic: boolean;
+  deterministicAlternative?: string;
+  incidentId?: string;
+}
+
+export interface PolicyRejectionFeedback {
+  tick: number;
+  unitId?: string;
+  targetId?: string;
+  actionType: string;
+  reason: string;
+  adapted: boolean;
+  adaptedSummary?: string;
+}
+
+export interface AIInfluenceMetrics {
+  totalProposals: number;
+  validatedProposals: number;
+  rejectedProposals: number;
+  hallucinationRejections: number;
+  adaptedFromRejection: number;
+  alteredExecutionCount: number;
+  deterministicFallbackCount: number;
+}
+
+export type AIErrorClass =
+  | 'none'
+  | 'no_key'
+  | 'timeout'
+  | 'rate_limited'
+  | 'invalid_json'
+  | 'schema_invalid'
+  | 'hallucinated_entity'
+  | 'api_error';
 
 export interface AIEngineStatus {
   configured: boolean;
@@ -361,10 +474,20 @@ export interface AIEngineStatus {
   model: string;
   mode: 'gemini_hybrid' | 'deterministic_fallback';
   lastCallTick: number | null;
-  lastCallStatus: 'idle' | 'ok' | 'fallback_no_key' | 'fallback_error' | 'rate_limited';
+  lastCallStatus:
+    | 'idle'
+    | 'ok'
+    | 'fallback_no_key'
+    | 'fallback_error'
+    | 'rate_limited'
+    | 'timeout'
+    | 'schema_rejected';
+  lastErrorClass?: AIErrorClass;
   lastError?: string;
   totalCalls: number;
-  lastReasoning?: AIReasoningResponse;
+  successfulCalls: number;
+  failedCalls: number;
+  lastReasoning?: AIStrategicDecision;
 }
 
 export interface ScoreBreakdown {
@@ -381,13 +504,16 @@ export interface MissionMetrics {
   objectivesCompleted: number;
   objectivesRemaining: number;
   objectivesFailed: number;
+  objectivesDeferred: number;
   civiliansProtected: number;
   civiliansAtRisk: number;
   infrastructureRestored: number;
   infrastructureTotal: number;
   resourcesConsumedPct: number;
   failedActions: number;
+  invalidActionsRejected: number;
   recoveryActions: number;
+  recoveriesSucceeded: number;
   replans: number;
   verificationsPassed: number;
   verificationsAttempted: number;
@@ -405,7 +531,20 @@ export type DisruptionType =
   | 'supply_shortage'
   | 'conflicting_intel'
   | 'new_emergency'
-  | 'storm_intensification';
+  | 'storm_intensification'
+  | 'civilian_population_shift'
+  | 'infrastructure_degradation'
+  | 'route_reopening'
+  | 'secondary_incident';
+
+export interface UnknownCrisisMeta {
+  seed: number;
+  difficulty: CrisisDifficulty;
+  initialConditionsSummary: string;
+  observedEventCount: number;
+  initialIncidentDistribution: Record<string, number>;
+  simultaneousEventsEnabled: boolean;
+}
 
 export interface ReplaySnapshot {
   tick: number;
@@ -437,6 +576,8 @@ export interface MissionReport {
   recoveryEvents: RecoveryEvent[];
   totalReplans: number;
   keyDecisions: DecisionExplanation[];
+  decisionTraces: AIProposalDecisionTrace[];
+  aiInfluence: AIInfluenceMetrics;
   humanDirectives: HumanDirective[];
   safetyInterventions: number;
   killSwitchActivated: boolean;
@@ -453,6 +594,8 @@ export interface WorldState {
   scenarioName: string;
   missionObjective: string;
   seed: number;
+  difficulty?: CrisisDifficulty;
+  unknownCrisisMeta?: UnknownCrisisMeta;
   tick: number;
   maxTicks: number;
   simSpeed: 1 | 2 | 4 | 8;
@@ -484,6 +627,11 @@ export interface WorldState {
   initialResources: GlobalResources;
   currentPlan: MissionPlan;
   decisionExplanations: DecisionExplanation[];
+  decisionTraces: AIProposalDecisionTrace[];
+  rejectionFeedback: PolicyRejectionFeedback[];
+  recentPlanSignatures: string[];
+  planOscillationCount: number;
+  aiInfluence: AIInfluenceMetrics;
   recoveryEvents: RecoveryEvent[];
   pendingApprovals: PendingApproval[];
   directives: HumanDirective[];
@@ -497,4 +645,122 @@ export interface WorldState {
   safetyInterventions: number;
   scriptedDemoStage: number;
   missionReport: MissionReport | null;
+}
+
+// Benchmark & Comparative Evaluation Types (Section 5)
+export interface AgentRunMetrics {
+  agentName: 'baseline' | 'the_last_operator';
+  seed: number;
+  finalState: AgentState;
+  objectivesCompleted: number;
+  objectivesTotal: number;
+  objectivesAbandoned: number;
+  civiliansRescued: number;
+  civiliansProtected: number;
+  civiliansTotal: number;
+  infrastructureRestored: number;
+  infrastructureTotal: number;
+  missionCompletionPct: number;
+  missionTimeTicks: number;
+  resourcesConsumedPct: number;
+  resourceWaste: number;
+  failedActions: number;
+  replans: number;
+  recoveries: number;
+  recoverySuccessCount: number;
+  recoverySuccessRatePct: number;
+  invalidActionsRejected: number;
+  missionScore: number;
+  success: boolean;
+}
+
+export interface BenchmarkRunComparison {
+  runIndex: number;
+  seed: number;
+  difficulty: CrisisDifficulty;
+  eventCount: number;
+  baseline: AgentRunMetrics;
+  operator: AgentRunMetrics;
+  scoreDelta: number; // operator - baseline (honest: can be positive, 0, or negative)
+  completionDeltaPct: number;
+}
+
+export interface AgentAggregateStats {
+  averageScore: number;
+  medianScore: number;
+  bestScore: number;
+  worstScore: number;
+  stdDevScore: number;
+  averageCompletionPct: number;
+  averageCivilianProtectedPct: number;
+  averageRecoveryRatePct: number;
+  averageResourceConsumedPct: number;
+  averageFailedActions: number;
+  averageReplans: number;
+  averageMissionTicks: number;
+  successRatePct: number;
+  totalRecoveries: number;
+  totalInvalidRejected: number;
+}
+
+export interface BenchmarkReport {
+  id: string;
+  generatedAt: string;
+  runsCount: number;
+  baseSeed: number;
+  difficulty: CrisisDifficulty;
+  durationMs: number;
+  cancelled: boolean;
+  baselineStats: AgentAggregateStats;
+  operatorStats: AgentAggregateStats;
+  operatorWins: number;
+  baselineWins: number;
+  ties: number;
+  runs: BenchmarkRunComparison[];
+}
+
+// Stress Test & Robustness Suite Types (Section 6)
+export interface StressTestCaseResult {
+  id: string;
+  name: string;
+  category: 'edge_case' | 'seeded_variation';
+  seed: number;
+  passed: boolean;
+  finalState: AgentState;
+  missionScore: number;
+  objectivesCompleted: number;
+  objectivesTotal: number;
+  recoveries: number;
+  recoveriesSucceeded: number;
+  failedActions: number;
+  invalidActionsRejected: number;
+  planOscillationsDetected: number;
+  stuckDetected: boolean;
+  resourceExhausted: boolean;
+  killSwitchVerified?: boolean;
+  fallbackActivated?: boolean;
+  durationMs: number;
+  notes: string;
+}
+
+export interface StressTestReport {
+  id: string;
+  generatedAt: string;
+  totalCases: number;
+  casesPassed: number;
+  cancelled: boolean;
+  durationMs: number;
+  missionsCompleted: number;
+  missionCompletionRatePct: number;
+  totalObjectivesCompleted: number;
+  totalObjectivesAttempted: number;
+  meanMissionScore: number;
+  recoverySuccessRatePct: number;
+  actionFailureRatePct: number;
+  invalidActionRejectionCount: number;
+  stuckAgentRatePct: number;
+  resourceExhaustionRatePct: number;
+  killSwitchResponseOk: boolean;
+  agentFallbackFrequencyPct: number;
+  cases: StressTestCaseResult[];
 }

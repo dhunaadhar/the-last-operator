@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
+  CrisisDifficulty,
   DisruptionType,
   MissionMode,
   MissionReport,
@@ -8,14 +9,17 @@ import type {
 } from './shared/types';
 import { api } from './services/api';
 import { ActivityStream } from './components/ActivityStream';
+import { BenchmarkView } from './components/BenchmarkView';
 import { CityMap, type SelectedEntity } from './components/CityMap';
-import { ControlSidebar } from './components/ControlSidebar';
+import { ControlSidebar, type WorkspaceView } from './components/ControlSidebar';
 import { HeaderBar } from './components/HeaderBar';
 import { MissionReportModal } from './components/MissionReportModal';
 import { OperationsPanel } from './components/OperationsPanel';
+import { StressTestView } from './components/StressTestView';
 
 export function App() {
   const [state, setState] = useState<WorldState | null>(null);
+  const [activeView, setActiveView] = useState<WorkspaceView>('simulation');
   const [selected, setSelected] = useState<SelectedEntity>(null);
   const [report, setReport] = useState<MissionReport | null>(null);
   const [connectionLost, setConnectionLost] = useState(false);
@@ -41,7 +45,6 @@ export function App() {
         if (active) {
           setState(parsed);
           setConnectionLost(false);
-          // Automatically surface End-of-Mission Report once when mission finishes
           if (
             parsed.missionReport &&
             (parsed.agentState === 'MISSION_COMPLETE' || parsed.agentState === 'MISSION_FAILED') &&
@@ -59,7 +62,6 @@ export function App() {
       if (active) setConnectionLost(true);
     };
 
-    // Periodic reconciliation fallback if SSE momentarily drops
     const fallbackPoll = setInterval(() => {
       if (es.readyState !== EventSource.OPEN) {
         api
@@ -94,16 +96,18 @@ export function App() {
   }, []);
 
   const handleStart = useCallback(() => {
+    setActiveView('simulation');
     void runAction(() => api.startMission());
   }, [runAction]);
 
   const handleStartScenario = useCallback(
-    (scenarioId: ScenarioId) => {
+    (scenarioId: ScenarioId, options?: { seed?: number; difficulty?: CrisisDifficulty }) => {
       setReport(null);
+      setActiveView('simulation');
       lastAutoReportMissionRef.current = null;
       void runAction(async () => {
-        await api.resetMission(scenarioId);
-        return api.startMission(scenarioId);
+        await api.resetMission(scenarioId, options);
+        return api.startMission(scenarioId, options);
       });
     },
     [runAction]
@@ -115,6 +119,11 @@ export function App() {
 
   const handleResume = useCallback(() => {
     void runAction(() => api.resumeMission());
+  }, [runAction]);
+
+  const handleSkipEvent = useCallback(() => {
+    setActiveView('simulation');
+    void runAction(() => api.skipToNextEvent());
   }, [runAction]);
 
   const handleReset = useCallback(() => {
@@ -212,6 +221,23 @@ export function App() {
     }
   }, [state?.missionId]);
 
+  const handleExportReadableAudit = useCallback(async () => {
+    try {
+      const reportText = await api.getReadableAuditReport();
+      const blob = new Blob([reportText], {
+        type: 'text/plain;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${(state?.missionId ?? 'vesper').toLowerCase()}-audit-report.txt`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : 'Unable to export readable report');
+    }
+  }, [state?.missionId]);
+
   if (!state) {
     return (
       <div className="h-screen w-screen bg-[#090B10] text-slate-300 flex flex-col items-center justify-center gap-3 font-mono text-xs">
@@ -229,6 +255,7 @@ export function App() {
         onStart={handleStart}
         onPause={handlePause}
         onResume={handleResume}
+        onSkipEvent={handleSkipEvent}
         onReset={handleReset}
         onEmergencyStop={handleEmergencyStop}
         onOpenReport={handleOpenReport}
@@ -246,11 +273,13 @@ export function App() {
         </div>
       )}
 
-      {/* Main 3-Column Command Center Workspace */}
+      {/* Main Command Center Workspace */}
       <main className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left: Controls, Scenarios, Resources, Directives, Event Injection */}
+        {/* Left: Scenarios, Unknown Crisis Generator, Mode Switchers, Resources, Directives, Event Injection */}
         <ControlSidebar
           state={state}
+          activeView={activeView}
+          onSelectView={setActiveView}
           onStartScenario={handleStartScenario}
           onSetSpeed={handleSetSpeed}
           onSetMode={handleSetMode}
@@ -261,26 +290,35 @@ export function App() {
           onConfigureChaos={handleConfigureChaos}
         />
 
-        {/* Center: Dominant Interactive City Map + Persistent Live Activity Stream */}
-        <div className="flex-1 flex flex-col min-w-0 min-h-0">
-          <div className="flex-1 min-h-0">
-            <CityMap
-              state={state}
-              selected={selected}
-              onSelect={setSelected}
-            />
-          </div>
-          <ActivityStream events={state.activityStream} />
-        </div>
+        {activeView === 'benchmark' ? (
+          <BenchmarkView />
+        ) : activeView === 'stress' ? (
+          <StressTestView />
+        ) : (
+          <>
+            {/* Center: Dominant Interactive City Map + Persistent Live Activity Stream */}
+            <div className="flex-1 flex flex-col min-w-0 min-h-0">
+              <div className="flex-1 min-h-0">
+                <CityMap
+                  state={state}
+                  selected={selected}
+                  onSelect={setSelected}
+                />
+              </div>
+              <ActivityStream events={state.activityStream} />
+            </div>
 
-        {/* Right: Active Plan, Decision Explanations, Threats/Recovery, Scoreboard, Audit */}
-        <OperationsPanel
-          state={state}
-          onSelectIncident={(id) => setSelected({ kind: 'incident', id })}
-          onSelectUnit={(id) => setSelected({ kind: 'unit', id })}
-          onResolveApproval={handleResolveApproval}
-          onExportAudit={handleExportAudit}
-        />
+            {/* Right: Live Autonomy Pipeline, Active Plan, Decision Impact, Recovery, Scoreboard, Audit */}
+            <OperationsPanel
+              state={state}
+              onSelectIncident={(id) => setSelected({ kind: 'incident', id })}
+              onSelectUnit={(id) => setSelected({ kind: 'unit', id })}
+              onResolveApproval={handleResolveApproval}
+              onExportAudit={handleExportAudit}
+              onExportReadableAudit={handleExportReadableAudit}
+            />
+          </>
+        )}
       </main>
 
       {report && (

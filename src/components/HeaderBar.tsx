@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FileText, OctagonAlert, Pause, Play, RotateCcw } from 'lucide-react';
+import { FastForward, FileText, OctagonAlert, Pause, Play, RotateCcw } from 'lucide-react';
 import type { WorldState } from '../shared/types';
 
 interface HeaderBarProps {
@@ -8,6 +8,7 @@ interface HeaderBarProps {
   onStart: () => void;
   onPause: () => void;
   onResume: () => void;
+  onSkipEvent: () => void;
   onReset: () => void;
   onEmergencyStop: () => void;
   onOpenReport: () => void;
@@ -26,6 +27,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onStart,
   onPause,
   onResume,
+  onSkipEvent,
   onReset,
   onEmergencyStop,
   onOpenReport,
@@ -55,15 +57,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           ? 'text-cyan-400'
           : 'text-slate-400';
 
-  const aiLabel =
-    state.aiStatus.mode === 'gemini_hybrid' && state.aiStatus.available
-      ? `Gemini Hybrid (${state.aiStatus.model})`
-      : 'Deterministic Fallback';
+  const aiIsLive = state.aiStatus.mode === 'gemini_hybrid' && state.aiStatus.available;
+  const aiLabel = aiIsLive
+    ? `Hybrid AI (${state.aiStatus.model})`
+    : state.aiInfluence.deterministicFallbackCount > 0
+      ? `Deterministic Fallback (${state.aiStatus.lastErrorClass ?? 'fallback'})`
+      : 'Deterministic Engine';
 
-  const aiTone =
-    state.aiStatus.mode === 'gemini_hybrid' && state.aiStatus.available
-      ? 'text-cyan-400'
-      : 'text-amber-400';
+  const aiTone = aiIsLive ? 'text-cyan-400' : 'text-amber-400';
 
   return (
     <header className="w-full bg-[#0D1017] border-b border-[#1E2534] shrink-0">
@@ -95,7 +96,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         </div>
 
         {/* Center: Dual Clocks & AI Engine Status */}
-        <div className="hidden xl:flex items-center gap-5 text-xs font-mono tabular-nums whitespace-nowrap shrink-0">
+        <div className="hidden xl:flex items-center gap-4 text-xs font-mono tabular-nums whitespace-nowrap shrink-0">
           <div>
             <span className="text-slate-500 mr-1.5">SIM</span>
             <span className="text-white font-semibold">{formatSimClock(state.tick)}</span>
@@ -143,6 +144,17 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
               Pause
             </button>
           ) : null}
+
+          {!isKilled && !isFinished && (
+            <button
+              onClick={onSkipEvent}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-[#141924] text-amber-300 border border-[#2A3346] hover:border-amber-500/60 hover:text-amber-200 transition-colors cursor-pointer whitespace-nowrap"
+              title="Safely advance simulation to the next disruption event"
+            >
+              <FastForward className="w-3.5 h-3.5" />
+              Next Event
+            </button>
+          )}
 
           <button
             onClick={onReset}

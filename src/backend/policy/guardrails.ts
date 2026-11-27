@@ -1,8 +1,11 @@
 import { z } from 'zod';
 import type {
-  AIReasoningResponse,
+  AIProposedAction,
+  AIProposedActionType,
+  AIStrategicDecision,
   OperationalUnit,
   ResourceCost,
+  RiskLevel,
   ToolName,
   WorldState,
 } from '../../shared/types';
@@ -59,6 +62,36 @@ export interface PolicyCheckResult {
   riskWarning?: string;
 }
 
+export function mapAIActionTypeToTool(actionType: AIProposedActionType): ToolName {
+  switch (actionType) {
+    case 'inspect_route':
+      return 'inspect_with_recon';
+    case 'evacuate_civilians':
+      return 'evacuate_civilians';
+    case 'deliver_supplies':
+      return 'deliver_supplies';
+    case 'repair_infrastructure':
+      return 'repair_infrastructure';
+    case 'clear_route':
+      return 'clear_route';
+    case 'reassign_unit':
+      return 'reassign_unit';
+    case 'cancel_action':
+      return 'cancel_action';
+    case 'dispatch_unit':
+    default:
+      return 'dispatch_unit';
+  }
+}
+
+export function normalizeRiskLevel(level: string): RiskLevel {
+  if (level === 'medium') return 'moderate';
+  if (level === 'low' || level === 'moderate' || level === 'high' || level === 'critical') {
+    return level;
+  }
+  return 'moderate';
+}
+
 export function validateToolPolicy(
   state: WorldState,
   tool: ToolName,
@@ -68,6 +101,8 @@ export function validateToolPolicy(
     routeId?: string;
     incidentId?: string;
     resourceCost?: ResourceCost;
+    preferredRouteId?: string;
+    avoidRouteIds?: string[];
     bypassApproval?: boolean;
   }
 ): PolicyCheckResult {
@@ -85,6 +120,61 @@ export function validateToolPolicy(
       allowed: false,
       reason: `Tool "${tool}" is not in the authorized tool gateway registry.`,
     };
+  }
+
+  // 2b. Dependency satisfaction check for incident-targeted actions
+  if (args.incidentId) {
+    const inc = state.incidents[args.incidentId];
+    if (!inc) {
+      return { allowed: false, reason: `Incident "${args.incidentId}" does not exist.` };
+    }
+    if (inc.status === 'verified' && tool !== 'verify_objective') {
+      return {
+        allowed: false,
+        reason: `Incident "${inc.title}" is already verified complete; duplicate action rejected.`,
+      };
+    }
+    for (const depId of inc.dependencies) {
+      const dep = state.incidents[depId];
+      if (dep && dep.status !== 'verified') {
+        return {
+          allowed: false,
+          reason: `Dependency "${dep.title}" (${depId}) must be verified before starting "${inc.title}".`,
+        };
+      }
+    }
+  }
+
+  // 2c. Preferred route validation (reject if AI explicitly requests a blocked/unsafe route for a ground unit)
+  if (args.preferredRouteId) {
+    const prefRoute = state.routes[args.preferredRouteId];
+    if (!prefRoute) {
+      return {
+        allowed: false,
+        reason: `Preferred route "${args.preferredRouteId}" does not exist in Vesper network.`,
+      };
+    }
+    const unit = args.unitId ? state.units[args.unitId] : undefined;
+    if (unit && unit.type !== 'recon') {
+      if (prefRoute.status === 'blocked') {
+        return {
+          allowed: false,
+          reason: `Route ${prefRoute.label} (${prefRoute.id}) is BLOCKED (${prefRoute.blockedReason ?? 'impassable'}). Ground dispatch rejected.`,
+        };
+      }
+      if (prefRoute.status === 'uncertain' || prefRoute.intelConfidence === 'conflicting') {
+        return {
+          allowed: false,
+          reason: `Route ${prefRoute.label} (${prefRoute.id}) has conflicting/unverified intelligence. Deploy Aerial Recon Echo before committing ground units.`,
+        };
+      }
+      if (prefRoute.status === 'flooded' && unit.type !== 'rescue') {
+        return {
+          allowed: false,
+          reason: `Route ${prefRoute.label} (${prefRoute.id}) is FLOODED and impassable for ${unit.type} units.`,
+        };
+      }
+    }
   }
 
   // 3. Unit existence & eligibility checks
@@ -106,6 +196,21 @@ export function validateToolPolicy(
       return { allowed: false, reason: capError };
     }
 
+    // Check incident required unit type match if incidentId provided
+    if (args.incidentId && state.incidents[args.incidentId] && tool !== 'cancel_action') {
+      const inc = state.incidents[args.incidentId];
+      if (
+        tool !== 'inspect_with_recon' &&
+        inc.requiredUnitTypes.length > 0 &&
+        !inc.requiredUnitTypes.includes(unit.type)
+      ) {
+        return {
+          allowed: false,
+          reason: `${unit.name} (${unit.type}) is not qualified for "${inc.title}" (requires ${inc.requiredUnitTypes.join(' or ')}).`,
+        };
+      }
+    }
+
     // Prevent incompatible dual tasks unless explicit reassignment or cancellation
     if (
       tool !== 'reassign_unit' &&
@@ -120,7 +225,10 @@ export function validateToolPolicy(
     }
 
     // Route & fuel/battery feasibility check if moving to a district
-    if (args.districtId && state.districts[args.districtId]) {
+    if (args.districtId) {
+      if (!state.districts[args.districtId]) {
+        return { allowed: false, reason: `District "${args.districtId}" does not exist.` };
+      }
       const avoidUncertain =
         state.directives.some((d) => d.active && d.parsedIntent === 'avoid_risky_routes') ||
         unit.type !== 'recon';
@@ -129,7 +237,12 @@ export function validateToolPolicy(
         unit.currentDistrictId,
         args.districtId,
         unit.type,
-        { avoidUncertain, avoidFlooded: unit.type !== 'rescue' && unit.type !== 'recon' }
+        {
+          avoidUncertain,
+          avoidFlooded: unit.type !== 'rescue' && unit.type !== 'recon',
+          preferredRouteId: args.preferredRouteId,
+          avoidRouteIds: args.avoidRouteIds,
+        }
       );
 
       if (!path.reachable) {
@@ -152,7 +265,9 @@ export function validateToolPolicy(
         const preserveFuel = state.directives.some(
           (d) => d.active && d.parsedIntent === 'preserve_fuel'
         );
-        const unitReserve = preserveFuel ? SAFETY_RESERVES.MIN_UNIT_FUEL_RESERVE + 8 : SAFETY_RESERVES.MIN_UNIT_FUEL_RESERVE;
+        const unitReserve = preserveFuel
+          ? SAFETY_RESERVES.MIN_UNIT_FUEL_RESERVE + 8
+          : SAFETY_RESERVES.MIN_UNIT_FUEL_RESERVE;
         const isCriticalHospital =
           args.districtId === 'north_hospital' &&
           (state.districts.north_hospital?.backupPowerPct ?? 100) <= 30;
@@ -260,48 +375,285 @@ function checkUnitCapability(unit: OperationalUnit, tool: ToolName): string | nu
   return null;
 }
 
-export const AIReasoningResponseSchema = z.object({
-  observation_summary: z.string().min(5).max(500),
-  situation_assessment: z.string().min(5).max(600),
+const ResourceCostSchema = z
+  .object({
+    fuel: z.number().min(0).max(200).optional(),
+    medicalSupplies: z.number().min(0).max(200).optional(),
+    food: z.number().min(0).max(200).optional(),
+    engineeringCapacity: z.number().min(0).max(200).optional(),
+    battery: z.number().min(0).max(200).optional(),
+  })
+  .default({});
+
+export const AIProposedActionSchema = z.object({
+  action_type: z.enum([
+    'inspect_route',
+    'evacuate_civilians',
+    'deliver_supplies',
+    'repair_infrastructure',
+    'clear_route',
+    'reassign_unit',
+    'dispatch_unit',
+    'cancel_action',
+  ]),
+  unit_id: z.string().min(2).max(60),
+  target_id: z.string().min(2).max(80),
+  route_preference: z.string().min(2).max(80).optional(),
+  priority: z.number().min(1).max(100),
+  rationale: z.string().min(3).max(320),
+  estimated_resource_cost: ResourceCostSchema,
+  dependencies: z.array(z.string().max(80)).max(6).default([]),
+  risk_level: z.enum(['low', 'medium', 'moderate', 'high', 'critical']),
+  expected_outcome: z.string().min(3).max(240),
+  verification_conditions: z.array(z.string().max(180)).max(6).default([]),
+});
+
+export const AIStrategicDecisionSchema = z.object({
+  situation_summary: z.string().min(5).max(600),
+  strategic_objective: z.string().min(4).max(300),
   priority_changes: z
     .array(
       z.object({
-        objective: z.string().min(2).max(160),
-        reason: z.string().min(3).max(300),
-      })
-    )
-    .max(6),
-  plan: z
-    .array(
-      z.object({
-        action: z.string().min(2).max(60),
-        target: z.string().min(2).max(80),
-        unit: z.string().min(2).max(60),
+        incident_id: z.string().min(2).max(80),
+        priority: z.number().min(1).max(100),
         reason: z.string().min(3).max(300),
       })
     )
     .max(8),
-  risk_assessment: z.object({
-    level: z.enum(['low', 'moderate', 'high', 'critical']),
-    reason: z.string().min(3).max(300),
-  }),
-  verification_required: z.boolean(),
-  fallback: z.string().min(3).max(300),
+  actions: z.array(AIProposedActionSchema).max(8),
+  deferred_objectives: z
+    .array(
+      z.object({
+        incident_id: z.string().min(2).max(80),
+        reason: z.string().min(3).max(260),
+      })
+    )
+    .max(6),
+  tradeoffs: z
+    .array(
+      z.object({
+        decision: z.string().min(3).max(220),
+        alternative: z.string().min(3).max(220),
+        reason: z.string().min(3).max(300),
+      })
+    )
+    .max(6),
+  uncertainties: z.array(z.string().max(220)).max(6).default([]),
+  fallback_plan: z.array(z.string().max(240)).max(6).default([]),
+  replan_required: z.boolean(),
 });
+
+// Keep backward-compatible name exported for tests & callers
+export const AIReasoningResponseSchema = AIStrategicDecisionSchema;
 
 export function validateAIReasoningOutput(raw: unknown): {
   valid: boolean;
-  data?: AIReasoningResponse;
+  data?: AIStrategicDecision;
   error?: string;
 } {
-  const parsed = AIReasoningResponseSchema.safeParse(raw);
+  const parsed = AIStrategicDecisionSchema.safeParse(raw);
   if (!parsed.success) {
     return {
       valid: false,
-      error: `Malformed AI structured response: ${parsed.error.issues
+      error: `Malformed AI strategic decision schema: ${parsed.error.issues
         .map((i) => `${i.path.join('.')}: ${i.message}`)
         .join('; ')}`,
     };
   }
   return { valid: true, data: parsed.data };
+}
+
+export interface GroundedAIProposalCheck {
+  proposal: AIProposedAction;
+  tool: ToolName;
+  resolvedDistrictId?: string;
+  resolvedIncidentId?: string;
+  resolvedRouteId?: string;
+  preferredRouteId?: string;
+  avoidRouteIds?: string[];
+  allowed: boolean;
+  hallucinated: boolean;
+  reason?: string;
+}
+
+/**
+ * Validates every entity reference (unit_id, incident_id, route_id, district_id)
+ * in an AI strategic decision against the ACTUAL current WorldState.
+ * Rejects hallucinated entities cleanly rather than silently accepting them.
+ */
+export function groundAndValidateAIDecision(
+  decision: AIStrategicDecision,
+  state: WorldState
+): {
+  validPriorityChanges: AIStrategicDecision['priority_changes'];
+  validDeferrals: AIStrategicDecision['deferred_objectives'];
+  checkedActions: GroundedAIProposalCheck[];
+  hallucinationErrors: string[];
+} {
+  const hallucinationErrors: string[] = [];
+
+  const validPriorityChanges = decision.priority_changes.filter((pc) => {
+    if (!state.incidents[pc.incident_id]) {
+      hallucinationErrors.push(`Hallucinated incident_id "${pc.incident_id}" in priority_changes`);
+      return false;
+    }
+    return true;
+  });
+
+  const validDeferrals = decision.deferred_objectives.filter((def) => {
+    if (!state.incidents[def.incident_id]) {
+      hallucinationErrors.push(`Hallucinated incident_id "${def.incident_id}" in deferred_objectives`);
+      return false;
+    }
+    return true;
+  });
+
+  const seenUnitTargets = new Set<string>();
+  const checkedActions: GroundedAIProposalCheck[] = [];
+
+  for (const proposal of decision.actions) {
+    const tool = mapAIActionTypeToTool(proposal.action_type);
+    const unit = state.units[proposal.unit_id];
+
+    if (!unit) {
+      const msg = `Hallucinated unit_id "${proposal.unit_id}" does not exist in Vesper fleet.`;
+      hallucinationErrors.push(msg);
+      checkedActions.push({
+        proposal,
+        tool,
+        allowed: false,
+        hallucinated: true,
+        reason: msg,
+      });
+      continue;
+    }
+
+    // Resolve target_id against incidents, routes, or districts
+    let resolvedDistrictId: string | undefined;
+    let resolvedIncidentId: string | undefined;
+    let resolvedRouteId: string | undefined;
+
+    if (state.incidents[proposal.target_id]) {
+      const inc = state.incidents[proposal.target_id];
+      resolvedIncidentId = inc.id;
+      resolvedDistrictId = inc.districtId;
+      resolvedRouteId = inc.targetRouteId;
+    } else if (state.routes[proposal.target_id]) {
+      const route = state.routes[proposal.target_id];
+      resolvedRouteId = route.id;
+      resolvedDistrictId = unit.currentDistrictId === route.from ? route.to : route.from;
+    } else if (state.districts[proposal.target_id]) {
+      resolvedDistrictId = proposal.target_id;
+    } else {
+      const msg = `Hallucinated target_id "${proposal.target_id}" does not match any valid incident, route, or district.`;
+      hallucinationErrors.push(msg);
+      checkedActions.push({
+        proposal,
+        tool,
+        allowed: false,
+        hallucinated: true,
+        reason: msg,
+      });
+      continue;
+    }
+
+    // Parse optional route_preference ("route_05" or "avoid:route_03")
+    let preferredRouteId: string | undefined;
+    let avoidRouteIds: string[] | undefined;
+    if (proposal.route_preference) {
+      if (proposal.route_preference.startsWith('avoid:')) {
+        const avoidId = proposal.route_preference.slice(6).trim();
+        if (!state.routes[avoidId]) {
+          const msg = `Hallucinated route_preference "${proposal.route_preference}" does not exist.`;
+          hallucinationErrors.push(msg);
+          checkedActions.push({
+            proposal,
+            tool,
+            resolvedDistrictId,
+            resolvedIncidentId,
+            resolvedRouteId,
+            allowed: false,
+            hallucinated: true,
+            reason: msg,
+          });
+          continue;
+        }
+        avoidRouteIds = [avoidId];
+      } else {
+        if (!state.routes[proposal.route_preference]) {
+          const msg = `Hallucinated route_preference "${proposal.route_preference}" does not exist.`;
+          hallucinationErrors.push(msg);
+          checkedActions.push({
+            proposal,
+            tool,
+            resolvedDistrictId,
+            resolvedIncidentId,
+            resolvedRouteId,
+            allowed: false,
+            hallucinated: true,
+            reason: msg,
+          });
+          continue;
+        }
+        preferredRouteId = proposal.route_preference;
+      }
+    }
+
+    // Duplicate proposal guard
+    const dedupeKey = `${proposal.unit_id}:${tool}:${proposal.target_id}`;
+    if (seenUnitTargets.has(dedupeKey)) {
+      checkedActions.push({
+        proposal,
+        tool,
+        resolvedDistrictId,
+        resolvedIncidentId,
+        resolvedRouteId,
+        preferredRouteId,
+        avoidRouteIds,
+        allowed: false,
+        hallucinated: false,
+        reason: `Duplicate action proposal (${dedupeKey}) rejected by policy gateway.`,
+      });
+      continue;
+    }
+    seenUnitTargets.add(dedupeKey);
+
+    // Check deterministic tool policy (safety, capability, route, reserves, kill switch, dependencies)
+    const incCost = resolvedIncidentId ? state.incidents[resolvedIncidentId].requiredResources : {};
+    const mergedCost: ResourceCost = {
+      ...incCost,
+      ...proposal.estimated_resource_cost,
+    };
+
+    const policyRes = validateToolPolicy(state, tool, {
+      unitId: proposal.unit_id,
+      districtId: resolvedDistrictId,
+      routeId: resolvedRouteId,
+      incidentId: resolvedIncidentId,
+      resourceCost: mergedCost,
+      preferredRouteId,
+      avoidRouteIds,
+      bypassApproval: true, // approval gate is enforced at actual executeTool dispatch time
+    });
+
+    checkedActions.push({
+      proposal,
+      tool,
+      resolvedDistrictId,
+      resolvedIncidentId,
+      resolvedRouteId,
+      preferredRouteId,
+      avoidRouteIds,
+      allowed: policyRes.allowed,
+      hallucinated: false,
+      reason: policyRes.reason,
+    });
+  }
+
+  return {
+    validPriorityChanges,
+    validDeferrals,
+    checkedActions,
+    hallucinationErrors,
+  };
 }

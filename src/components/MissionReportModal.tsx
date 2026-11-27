@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Download, ShieldCheck, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Cpu, Download, ShieldCheck, X, XCircle } from 'lucide-react';
 import type { MissionReport } from '../shared/types';
 
 interface MissionReportModalProps {
@@ -95,6 +95,47 @@ export const MissionReportModal: React.FC<MissionReportModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Honest AI Strategic Influence & Policy Gateway Accountability */}
+          {report.aiInfluence && (
+            <div className="p-3.5 bg-[#10141E] border border-[#1E2534] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-semibold text-slate-200 flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+                  AI Strategic Influence & Policy Gateway Attribution
+                </h3>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {report.aiInfluence.totalProposals > 0 ? 'HYBRID AI ACTIVE' : 'DETERMINISTIC RUN'}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 font-mono tabular-nums text-[11px]">
+                <div className="p-2 bg-[#0B0E15] border border-[#1B2333]">
+                  <div className="text-[10px] font-sans text-slate-500">AI Proposals</div>
+                  <div className="text-sm font-semibold text-white">{report.aiInfluence.totalProposals}</div>
+                </div>
+                <div className="p-2 bg-[#0B0E15] border border-[#1B2333]">
+                  <div className="text-[10px] font-sans text-slate-500">Validated</div>
+                  <div className="text-sm font-semibold text-emerald-400">{report.aiInfluence.validatedProposals}</div>
+                </div>
+                <div className="p-2 bg-[#0B0E15] border border-[#1B2333]">
+                  <div className="text-[10px] font-sans text-slate-500">AI-Altered</div>
+                  <div className="text-sm font-semibold text-cyan-400">{report.aiInfluence.alteredExecutionCount}</div>
+                </div>
+                <div className="p-2 bg-[#0B0E15] border border-[#1B2333]">
+                  <div className="text-[10px] font-sans text-slate-500">Rejected</div>
+                  <div className="text-sm font-semibold text-red-400">{report.aiInfluence.rejectedProposals}</div>
+                </div>
+                <div className="p-2 bg-[#0B0E15] border border-[#1B2333]">
+                  <div className="text-[10px] font-sans text-slate-500">Adapted</div>
+                  <div className="text-sm font-semibold text-amber-400">{report.aiInfluence.adaptedFromRejection}</div>
+                </div>
+                <div className="p-2 bg-[#0B0E15] border border-[#1B2333]">
+                  <div className="text-[10px] font-sans text-slate-500">Hallucinations</div>
+                  <div className="text-sm font-semibold text-red-300">{report.aiInfluence.hallucinationRejections}</div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Objective & Conditions */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -208,6 +249,7 @@ export const MissionReportModal: React.FC<MissionReportModalProps> = ({
                       <div className="flex justify-between font-mono text-[11px]">
                         <span className="text-slate-100">
                           Recovery #{String(r.sequenceNumber).padStart(2, '0')}
+                          {r.failureClass ? ` · ${r.failureClass.toUpperCase()}` : ''}
                         </span>
                         <span className="text-emerald-400">{r.status.toUpperCase()}</span>
                       </div>

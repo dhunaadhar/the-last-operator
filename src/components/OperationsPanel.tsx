@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
-  CheckCircle2,
+  ArrowRight,
+  Cpu,
   Download,
+  FileText,
   History,
   RefreshCw,
   ShieldCheck,
@@ -16,6 +18,7 @@ interface OperationsPanelProps {
   onSelectUnit: (id: string) => void;
   onResolveApproval: (approvalId: string, approved: boolean) => void;
   onExportAudit: () => void;
+  onExportReadableAudit: () => void;
 }
 
 type PanelTab = 'plan' | 'threats' | 'score' | 'audit';
@@ -26,6 +29,7 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
   onSelectUnit,
   onResolveApproval,
   onExportAudit,
+  onExportReadableAudit,
 }) => {
   const [tab, setTab] = useState<PanelTab>('plan');
   const [replayIndex, setReplayIndex] = useState<number>(-1);
@@ -41,15 +45,15 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
       : null;
 
   return (
-    <aside className="w-[388px] shrink-0 bg-[#0D1017] flex flex-col min-h-0">
+    <aside className="w-[404px] shrink-0 bg-[#0D1017] border-l border-[#1E2534] flex flex-col min-h-0">
       {/* Segmented Tab Bar */}
       <div className="grid grid-cols-4 bg-[#0B0E15] border-b border-[#1E2534] shrink-0">
         {(
           [
-            { id: 'plan', label: 'Plan' },
+            { id: 'plan', label: 'Plan & AI' },
             {
               id: 'threats',
-              label: `Threats${state.recoveryEvents.length > 0 ? ` (${state.recoveryEvents.length})` : ''}`,
+              label: `Recovery${state.recoveryEvents.length > 0 ? ` (${state.recoveryEvents.length})` : ''}`,
             },
             { id: 'score', label: 'Scoreboard' },
             { id: 'audit', label: 'Audit' },
@@ -102,16 +106,66 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
       <div className="flex-1 overflow-y-auto divide-y divide-[#1A2130]">
         {tab === 'plan' && (
           <>
+            {/* Live Autonomy & Hybrid AI Telemetry Strip */}
+            <section className="p-3.5 space-y-2 bg-[#0B0E15]">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-slate-200 flex items-center gap-1.5">
+                  <Cpu className="w-3.5 h-3.5 text-cyan-400" />
+                  Live Autonomy Pipeline
+                </span>
+                <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                  CYCLE #{state.agentCycle} · PLAN v{state.currentPlan.version}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 font-mono text-[10px] tabular-nums">
+                <div className="p-1.5 bg-[#10141F] border border-[#1E2534]">
+                  <div className="text-slate-500">AI VALID</div>
+                  <div className="text-xs font-semibold text-emerald-400">
+                    {state.aiInfluence.validatedProposals}
+                  </div>
+                </div>
+                <div className="p-1.5 bg-[#10141F] border border-[#1E2534]">
+                  <div className="text-slate-500">ALTERED</div>
+                  <div className="text-xs font-semibold text-cyan-400">
+                    {state.aiInfluence.alteredExecutionCount}
+                  </div>
+                </div>
+                <div className="p-1.5 bg-[#10141F] border border-[#1E2534]">
+                  <div className="text-slate-500">REJECTED</div>
+                  <div className="text-xs font-semibold text-red-400">
+                    {state.aiInfluence.rejectedProposals}
+                  </div>
+                </div>
+                <div className="p-1.5 bg-[#10141F] border border-[#1E2534]">
+                  <div className="text-slate-500">ADAPTED</div>
+                  <div className="text-xs font-semibold text-amber-400">
+                    {state.aiInfluence.adaptedFromRejection}
+                  </div>
+                </div>
+              </div>
+            </section>
+
             {/* Current Plan Summary & Queue */}
             <section className="p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold text-slate-200">
                   Active Plan v{state.currentPlan.version}
                 </h2>
-                <span className="text-[11px] font-mono text-slate-400">
-                  {state.currentPlan.source === 'hybrid_ai' ? 'GEMINI + POLICY' : 'DETERMINISTIC'}
+                <span
+                  className={`text-[10px] font-mono font-semibold ${
+                    state.currentPlan.source === 'hybrid_ai' ? 'text-cyan-400' : 'text-slate-400'
+                  }`}
+                >
+                  {state.currentPlan.source === 'hybrid_ai'
+                    ? 'GEMINI AI + POLICY GATEWAY'
+                    : 'DETERMINISTIC ENGINE'}
                 </span>
               </div>
+              {state.currentPlan.strategicObjective && (
+                <div className="text-[11px] text-cyan-200 font-medium">
+                  Objective: {state.currentPlan.strategicObjective}
+                </div>
+              )}
               <p className="text-xs text-slate-300 leading-relaxed">
                 {state.currentPlan.summary}
               </p>
@@ -134,9 +188,25 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                         <span className="font-semibold text-white truncate">
                           {act.targetLabel}
                         </span>
-                        <span className="font-mono text-[10px] text-cyan-400 shrink-0 tabular-nums">
-                          PRI {act.priority}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0 font-mono text-[10px] tabular-nums">
+                          <span
+                            className={
+                              act.origin === 'gemini_ai'
+                                ? 'text-cyan-300 font-semibold'
+                                : act.origin === 'policy_adapted'
+                                  ? 'text-amber-300 font-semibold'
+                                  : 'text-slate-500'
+                            }
+                          >
+                            {act.origin === 'gemini_ai'
+                              ? 'AI'
+                              : act.origin === 'policy_adapted'
+                                ? 'ADAPTED'
+                                : 'DET'}
+                          </span>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-cyan-400">PRI {act.priority}</span>
+                        </div>
                       </div>
                       <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400 tabular-nums">
                         <span className="text-slate-200">{act.unitName}</span>
@@ -158,6 +228,91 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                       </p>
                     </div>
                   ))}
+                </div>
+              )}
+            </section>
+
+            {/* Decision Impact Panel: AI Proposal -> Policy Validation -> Execution -> Verified Outcome */}
+            <section className="p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-slate-200">
+                  Decision Impact Pipeline
+                </h2>
+                <span className="text-[10px] font-mono text-slate-500">
+                  PROPOSAL → POLICY → VERIFY
+                </span>
+              </div>
+
+              {state.decisionTraces.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Structured proposals, deterministic policy checks, adaptations, and verified outcomes appear here in real time.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {state.decisionTraces.slice(0, 6).map((tr) => {
+                    const policyColor =
+                      tr.policyStatus === 'validated'
+                        ? 'text-emerald-400'
+                        : tr.policyStatus === 'adapted'
+                          ? 'text-amber-400'
+                          : 'text-red-400';
+                    const verifyColor =
+                      tr.verificationStatus === 'verified'
+                        ? 'text-emerald-400'
+                        : tr.verificationStatus === 'unverified'
+                          ? 'text-amber-400'
+                          : 'text-slate-400';
+                    return (
+                      <div
+                        key={tr.id}
+                        className="p-2.5 bg-[#10141F] border border-[#1E2636] space-y-1.5 text-[11px]"
+                      >
+                        <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                          <span
+                            className={
+                              tr.source === 'gemini_ai'
+                                ? 'text-cyan-300 font-semibold'
+                                : 'text-slate-400 font-semibold'
+                            }
+                          >
+                            {tr.source === 'gemini_ai' ? 'GEMINI AI PROPOSAL' : 'DETERMINISTIC PLAN'}
+                          </span>
+                          <span className="text-slate-500">{tr.simTime}</span>
+                        </div>
+                        <div className="text-xs font-medium text-slate-100">
+                          {tr.proposalSummary}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                          <span className={`font-semibold ${policyColor}`}>
+                            {tr.policyStatus.toUpperCase()}
+                          </span>
+                          <ArrowRight className="w-3 h-3 text-slate-600" />
+                          <span className="text-slate-300">
+                            EXEC: {tr.executionStatus.toUpperCase()}
+                          </span>
+                          <ArrowRight className="w-3 h-3 text-slate-600" />
+                          <span className={verifyColor}>
+                            VERIFY: {tr.verificationStatus.replace(/_/g, ' ').toUpperCase()}
+                          </span>
+                        </div>
+                        {tr.policyReason && (
+                          <div className="text-[11px] text-amber-300/90 leading-snug">
+                            Policy: {tr.policyReason}
+                          </div>
+                        )}
+                        {tr.adaptedActionSummary && (
+                          <div className="text-[11px] text-cyan-300 leading-snug">
+                            Adapted → {tr.adaptedActionSummary}
+                          </div>
+                        )}
+                        {tr.differsFromDeterministic && tr.deterministicAlternative && (
+                          <div className="text-[10px] font-mono text-slate-500">
+                            Altered vs baseline ({tr.deterministicAlternative})
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -213,7 +368,7 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
               </div>
             </section>
 
-            {/* Decision Explanations */}
+            {/* Evidence-Grounded Decision Explanations */}
             <section className="p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold text-slate-200">
@@ -233,20 +388,32 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                   {state.decisionExplanations.slice(0, 6).map((exp) => (
                     <div
                       key={exp.id}
-                      className="p-2.5 bg-[#101520] border border-[#1E2636] space-y-1"
+                      className="p-2.5 bg-[#101520] border border-[#1E2636] space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
                         <span className="text-cyan-300 font-semibold truncate">{exp.title}</span>
                         <span className="text-slate-500 shrink-0">
-                          {exp.timestamp} · {exp.source === 'gemini_ai' ? 'AI' : 'DET'}
+                          {exp.timestamp} ·{' '}
+                          {exp.source === 'gemini_ai' ? 'GEMINI AI' : 'DET'}
                         </span>
                       </div>
                       <p className="text-xs text-slate-200 leading-relaxed">
                         {exp.explanation}
                       </p>
-                      {exp.tradeoff && (
-                        <p className="text-[11px] text-amber-300/90 leading-snug pt-0.5">
-                          Trade-off / Fallback: {exp.tradeoff}
+                      {exp.selectedAction && (
+                        <div className="text-[11px] font-mono text-slate-300">
+                          Action: {exp.selectedAction}
+                          {exp.resourceCostSummary ? ` · Cost: ${exp.resourceCostSummary}` : ''}
+                        </div>
+                      )}
+                      {exp.evidence && (
+                        <div className="text-[10px] font-mono text-slate-400">
+                          Evidence: {exp.evidence}
+                        </div>
+                      )}
+                      {exp.alternativeConsidered && (
+                        <p className="text-[11px] text-amber-300/90 leading-snug">
+                          Alternative / Trade-off: {exp.alternativeConsidered}
                         </p>
                       )}
                     </div>
@@ -259,11 +426,11 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
 
         {tab === 'threats' && (
           <>
-            {/* Live Failure & Recovery Panel */}
+            {/* Live Failure -> Diagnosis -> Replanning -> Recovery -> Verification Log */}
             <section className="p-3.5 space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold text-slate-200">
-                  Failure & Recovery Log
+                  Failure & Recovery Pipeline
                 </h2>
                 <span className="text-[11px] font-mono text-amber-400 tabular-nums">
                   {state.recoveryEvents.length} EVENT(S)
@@ -272,7 +439,7 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
 
               {state.recoveryEvents.length === 0 ? (
                 <div className="p-3 bg-[#10141E] border border-[#1E2534] text-xs text-slate-400">
-                  No operational failures encountered yet. Inject a road collapse or run <span className="text-amber-300 font-medium">The Plan Collapses</span> to observe live recovery.
+                  No operational failures encountered yet. Inject a road collapse or run <span className="text-amber-300 font-medium">The Plan Collapses</span> or <span className="text-cyan-300 font-medium">Unknown Crisis</span> to observe live recovery.
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -283,26 +450,39 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                     >
                       <div className="flex items-center justify-between text-xs font-mono">
                         <span className="font-semibold text-white">
-                          RECOVERY EVENT #{String(rec.sequenceNumber).padStart(2, '0')}
+                          RECOVERY #{String(rec.sequenceNumber).padStart(2, '0')}
                         </span>
                         <span
                           className={
                             rec.status === 'recovered'
                               ? 'text-emerald-400 font-semibold'
-                              : 'text-amber-400 font-semibold'
+                              : rec.status === 'unrecoverable'
+                                ? 'text-red-400 font-semibold'
+                                : 'text-amber-400 font-semibold'
                           }
                         >
                           {rec.status.toUpperCase()}
+                          {rec.verificationStatus === 'verified' ? ' · VERIFIED' : ''}
                         </span>
                       </div>
+                      {rec.failureClass && (
+                        <div className="text-[10px] font-mono text-amber-300">
+                          CLASS: {rec.failureClass.replace(/_/g, ' ').toUpperCase()}
+                          {typeof rec.retryBudgetUsed === 'number'
+                            ? ` · RETRY ${rec.retryBudgetUsed}/3`
+                            : ''}
+                        </div>
+                      )}
                       <div className="text-xs text-red-300 leading-snug">
-                        <span className="font-mono text-slate-400 mr-1">Cause:</span>
+                        <span className="font-mono text-slate-400 mr-1">Failure:</span>
                         {rec.cause}
                       </div>
-                      <div className="text-[11px] text-slate-300">
-                        <span className="font-mono text-slate-500 mr-1">Original action:</span>
-                        {rec.originalAction}
-                      </div>
+                      {rec.diagnosis && (
+                        <div className="text-[11px] text-slate-300 leading-snug">
+                          <span className="font-mono text-slate-500 mr-1">Diagnosis:</span>
+                          {rec.diagnosis}
+                        </div>
+                      )}
                       <ul className="space-y-1 pt-1 border-t border-[#1D2536] text-[11px] text-slate-300">
                         {rec.steps.map((step, i) => (
                           <li key={i} className="flex items-start gap-1.5">
@@ -475,9 +655,9 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                   { label: 'Resources Used', val: `${state.metrics.resourcesConsumedPct}%` },
                   { label: 'Autonomous Replans', val: `${state.metrics.replans}` },
                   { label: 'Recovery Events', val: `${state.metrics.recoveryActions}` },
-                  { label: 'Failed Actions', val: `${state.metrics.failedActions}` },
+                  { label: 'Invalid Rejected', val: `${state.metrics.invalidActionsRejected}` },
                   { label: 'Verification Rate', val: `${state.metrics.verificationRatePct}%` },
-                  { label: 'Mission Progress', val: `${state.metrics.missionCompletionPct}%` },
+                  { label: 'Oscillations Guarded', val: `${state.planOscillationCount}` },
                   { label: 'Ticks Remaining', val: `${Math.max(0, state.maxTicks - state.tick)}` },
                 ].map((k) => (
                   <div
@@ -497,7 +677,7 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
           <>
             {/* Tamper-Evident Hash-Linked Audit Header */}
             <section className="p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-start justify-between gap-2">
                 <div>
                   <h2 className="text-xs font-semibold text-slate-200">
                     Tamper-Evident Audit Trail
@@ -506,7 +686,7 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                     {state.auditChainValid ? (
                       <span className="text-emerald-400 flex items-center gap-1">
                         <ShieldCheck className="w-3.5 h-3.5" />
-                        SHA-256 Chain Intact ({state.auditLog.length} records)
+                        SHA-256 Chain Intact ({state.auditLog.length})
                       </span>
                     ) : (
                       <span className="text-red-400 flex items-center gap-1">
@@ -516,13 +696,22 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                     )}
                   </div>
                 </div>
-                <button
-                  onClick={onExportAudit}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium bg-[#151C2B] border border-[#26334A] text-cyan-300 hover:bg-[#1C2538] cursor-pointer shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Export JSON
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={onExportAudit}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium bg-[#151C2B] border border-[#26334A] text-cyan-300 hover:bg-[#1C2538] cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    JSON
+                  </button>
+                  <button
+                    onClick={onExportReadableAudit}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-medium bg-[#151C2B] border border-[#26334A] text-slate-200 hover:bg-[#1C2538] cursor-pointer"
+                  >
+                    <FileText className="w-3 h-3" />
+                    Report
+                  </button>
+                </div>
               </div>
 
               {/* Compact Mission Replay Scrubber */}
@@ -558,7 +747,7 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
 
               {/* Audit Entries */}
               <div className="space-y-1.5">
-                {[...state.auditLog].reverse().slice(0, 30).map((rec) => (
+                {[...state.auditLog].reverse().slice(0, 35).map((rec) => (
                   <div
                     key={rec.eventId}
                     className="p-2 bg-[#10141E] border border-[#1D2434] text-[11px] space-y-1"
@@ -573,7 +762,9 @@ export const OperationsPanel: React.FC<OperationsPanelProps> = ({
                             ? 'text-emerald-400'
                             : rec.result === 'failed' || rec.result === 'rejected'
                               ? 'text-red-400'
-                              : 'text-slate-400'
+                              : rec.result === 'blocked'
+                                ? 'text-amber-400'
+                                : 'text-slate-400'
                         }
                       >
                         {rec.result.toUpperCase()}

@@ -59,12 +59,18 @@ app.get('/api/ai/status', (_req, res) => {
   res.json({
     ...state.aiStatus,
     configured: isAIConfigured(),
+    aiInfluence: state.aiInfluence,
   });
 });
 
-// Start mission (optional scenario selection)
+// Start mission (supports Operation Blackout, The Plan Collapses, and Unknown Crisis)
+const scenarioEnum = z.enum(['operation_blackout', 'the_plan_collapses', 'unknown_crisis']);
+const difficultyEnum = z.enum(['standard', 'severe', 'extreme']);
+
 const startSchema = z.object({
-  scenarioId: z.enum(['operation_blackout', 'the_plan_collapses']).optional(),
+  scenarioId: scenarioEnum.optional(),
+  seed: z.number().int().min(1).max(2147483647).optional(),
+  difficulty: difficultyEnum.optional(),
 });
 app.post('/api/mission/start', (req, res) => {
   const parsed = startSchema.safeParse(req.body ?? {});
@@ -72,7 +78,10 @@ app.post('/api/mission/start', (req, res) => {
     res.status(400).json({ error: 'Invalid start parameters' });
     return;
   }
-  const state = missionController.start(parsed.data.scenarioId);
+  const state = missionController.start(parsed.data.scenarioId, {
+    seed: parsed.data.seed,
+    difficulty: parsed.data.difficulty,
+  });
   res.json(state);
 });
 
@@ -84,16 +93,29 @@ app.post('/api/mission/resume', (_req, res) => {
   res.json(missionController.resume());
 });
 
+// Demo resilience: skip safely to next scheduled or hidden disruption event
+app.post('/api/mission/skip-event', async (_req, res) => {
+  const state = await missionController.skipToNextEvent();
+  res.json(state);
+});
+
 const resetSchema = z.object({
-  scenarioId: z.enum(['operation_blackout', 'the_plan_collapses']).optional(),
+  scenarioId: scenarioEnum.optional(),
+  seed: z.number().int().min(1).max(2147483647).optional(),
+  difficulty: difficultyEnum.optional(),
 });
 app.post('/api/mission/reset', (req, res) => {
   const parsed = resetSchema.safeParse(req.body ?? {});
   if (!parsed.success) {
-    res.status(400).json({ error: 'Invalid scenarioId' });
+    res.status(400).json({ error: 'Invalid reset parameters' });
     return;
   }
-  res.json(missionController.reset(parsed.data.scenarioId));
+  res.json(
+    missionController.reset(parsed.data.scenarioId, {
+      seed: parsed.data.seed,
+      difficulty: parsed.data.difficulty,
+    })
+  );
 });
 
 const stopSchema = z.object({
@@ -101,9 +123,10 @@ const stopSchema = z.object({
 });
 app.post('/api/mission/emergency-stop', (req, res) => {
   const parsed = stopSchema.safeParse(req.body ?? {});
-  const reason = parsed.success && parsed.data.reason
-    ? parsed.data.reason
-    : 'Human commander triggered Emergency Kill Switch';
+  const reason =
+    parsed.success && parsed.data.reason
+      ? parsed.data.reason
+      : 'Human commander triggered Emergency Kill Switch';
   res.json(missionController.emergencyStop(reason));
 });
 
@@ -178,6 +201,10 @@ const injectSchema = z.object({
     'conflicting_intel',
     'new_emergency',
     'storm_intensification',
+    'civilian_population_shift',
+    'infrastructure_degradation',
+    'route_reopening',
+    'secondary_incident',
   ]),
 });
 app.post('/api/mission/inject', (req, res) => {
@@ -222,6 +249,55 @@ app.get('/api/mission/report', (_req, res) => {
 
 app.get('/api/mission/audit', (_req, res) => {
   res.json(missionController.getAuditPayload());
+});
+
+app.get('/api/mission/audit-report', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.send(missionController.getReadableAuditReport());
+});
+
+// --- COMPARATIVE BENCHMARK ENDPOINTS ---
+const benchmarkSchema = z.object({
+  runs: z.union([z.literal(1), z.literal(5), z.literal(10), z.literal(25), z.literal(50)]),
+  baseSeed: z.number().int().min(1).max(2147483647).default(202601),
+  difficulty: difficultyEnum.default('standard'),
+  allowAI: z.boolean().optional(),
+});
+
+app.post('/api/benchmark/run', (req, res) => {
+  const parsed = benchmarkSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'runs must be 1, 5, 10, 25, or 50; valid seed & difficulty required' });
+    return;
+  }
+  const status = missionController.startBenchmark({
+    runs: parsed.data.runs,
+    baseSeed: parsed.data.baseSeed,
+    difficulty: parsed.data.difficulty,
+    allowAI: parsed.data.allowAI,
+  });
+  res.json(status);
+});
+
+app.get('/api/benchmark/status', (_req, res) => {
+  res.json(missionController.getBenchmarkStatus());
+});
+
+app.post('/api/benchmark/cancel', (_req, res) => {
+  res.json(missionController.cancelBenchmark());
+});
+
+// --- ROBUSTNESS STRESS-TEST ENDPOINTS ---
+app.post('/api/stress/run', (_req, res) => {
+  res.json(missionController.startStressTest());
+});
+
+app.get('/api/stress/status', (_req, res) => {
+  res.json(missionController.getStressStatus());
+});
+
+app.post('/api/stress/cancel', (_req, res) => {
+  res.json(missionController.cancelStressTest());
 });
 
 async function bootstrap() {
