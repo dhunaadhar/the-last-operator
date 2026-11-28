@@ -910,10 +910,12 @@ export class OperatorAuthService {
 
     // SECURITY: Never leak raw OTPs in HTTP responses when SMTP is unset in production
     // or in normal runtime without explicit dev-preview opt-in!
+    // Use HTTP 422 (never 502/503/504) so reverse proxies with error_page interception
+    // pass the structured JSON error through to the browser intact.
     if (!smtpEnabled && !allowPreview) {
       throw new AuthError(
         'Email recovery requires SMTP_HOST, SMTP_USER, and SMTP_PASS to be configured on the server. Configure SMTP in Secrets or use Security Question recovery.',
-        503,
+        422,
         'SMTP_NOT_CONFIGURED'
       );
     }
@@ -991,7 +993,7 @@ export class OperatorAuthService {
           this.emailChallenges.delete(challengeId);
           throw new AuthError(
             'The mail provider did not accept the recovery email recipient. Verify the recovery address and SMTP sender settings, or use Security Question recovery.',
-            502,
+            424,
             'SMTP_DELIVERY_REJECTED'
           );
         }
@@ -1007,6 +1009,8 @@ export class OperatorAuthService {
         };
       } catch (err) {
         // Never leak the verification code or SMTP credentials if delivery fails!
+        // Use HTTP 424 Failed Dependency (never 502/503/504) so reverse proxies with
+        // proxy_intercept_errors never overwrite our structured JSON error with an HTML page.
         this.emailChallenges.delete(challengeId);
         if (err instanceof AuthError) {
           throw err;
@@ -1021,27 +1025,27 @@ export class OperatorAuthService {
         if (code === 'ETIMEDOUT' || code === 'ESOCKET') {
           throw new AuthError(
             'SMTP server connection timed out before accepting the recovery email. Verify SMTP host/port settings or use Security Question recovery.',
-            504,
+            424,
             'SMTP_TIMEOUT'
           );
         }
         if (code === 'EAUTH' || smtpErr?.responseCode === 535) {
           throw new AuthError(
             'SMTP login was rejected by the mail server (535). For Gmail, set SMTP_USER to your full Gmail address and SMTP_PASS to a 16-character Google App Password (not your regular account password), or use Security Question recovery.',
-            502,
+            424,
             'SMTP_AUTH_FAILED'
           );
         }
         if (code === 'ECONNECTION' || code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EDNS') {
           throw new AuthError(
             'Unable to reach the configured SMTP server. Check SMTP_HOST and SMTP_PORT or use Security Question recovery.',
-            502,
+            424,
             'SMTP_UNREACHABLE'
           );
         }
         throw new AuthError(
           'Unable to send recovery email via configured SMTP server. Check SMTP credentials and try again, or use Security Question recovery.',
-          502,
+          424,
           'SMTP_DELIVERY_FAILED'
         );
       } finally {

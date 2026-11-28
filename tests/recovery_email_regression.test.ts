@@ -237,8 +237,8 @@ describe('Recovery Email End-to-End, JSON API Guarantees & Non-JSON Client Resil
     expect(reloginRes.status).toBe(200);
   });
 
-  it('rejects delivery if SMTP provider does not accept recipient and maps SMTP timeout/auth errors to structured JSON without leaking OTP', async () => {
-    // 1. Provider accepted[] empty -> 502 SMTP_DELIVERY_REJECTED
+  it('rejects delivery if SMTP provider does not accept recipient and maps SMTP timeout/auth errors to proxy-safe 424 JSON without leaking OTP', async () => {
+    // 1. Provider accepted[] empty -> 424 SMTP_DELIVERY_REJECTED (avoids nginx 502/503/504 interception)
     operatorAuthService.setMailSenderForTests(async () => ({
       accepted: [],
       rejected: [TEST_OPERATOR.recoveryEmail],
@@ -248,13 +248,14 @@ describe('Recovery Email End-to-End, JSON API Guarantees & Non-JSON Client Resil
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: TEST_OPERATOR.recoveryEmail, target: 'login' }),
     });
-    expect(rejectedRes.status).toBe(502);
+    expect(rejectedRes.status).toBe(424);
+    expect([502, 503, 504]).not.toContain(rejectedRes.status);
     expect(rejectedRes.headers.get('content-type')).toContain('application/json');
     const rejectedBody = (await rejectedRes.json()) as { code?: string; testingInboxPreview?: unknown };
     expect(rejectedBody.code).toBe('SMTP_DELIVERY_REJECTED');
     expect(rejectedBody.testingInboxPreview).toBeUndefined();
 
-    // 2. SMTP timeout -> 504 SMTP_TIMEOUT
+    // 2. SMTP timeout -> 424 SMTP_TIMEOUT
     operatorAuthService.setMailSenderForTests(async () => {
       const err = new Error('Connection timeout') as Error & { code?: string };
       err.code = 'ETIMEDOUT';
@@ -265,12 +266,13 @@ describe('Recovery Email End-to-End, JSON API Guarantees & Non-JSON Client Resil
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: TEST_OPERATOR.recoveryEmail, target: 'login' }),
     });
-    expect(timeoutRes.status).toBe(504);
+    expect(timeoutRes.status).toBe(424);
+    expect([502, 503, 504]).not.toContain(timeoutRes.status);
     expect(timeoutRes.headers.get('content-type')).toContain('application/json');
     const timeoutBody = (await timeoutRes.json()) as { code?: string };
     expect(timeoutBody.code).toBe('SMTP_TIMEOUT');
 
-    // 3. SMTP auth failure -> 502 SMTP_AUTH_FAILED
+    // 3. SMTP auth failure -> 424 SMTP_AUTH_FAILED
     operatorAuthService.setMailSenderForTests(async () => {
       const err = new Error('Invalid login') as Error & { code?: string; responseCode?: number };
       err.code = 'EAUTH';
@@ -282,7 +284,8 @@ describe('Recovery Email End-to-End, JSON API Guarantees & Non-JSON Client Resil
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: TEST_OPERATOR.recoveryEmail, target: 'login' }),
     });
-    expect(authFailRes.status).toBe(502);
+    expect(authFailRes.status).toBe(424);
+    expect([502, 503, 504]).not.toContain(authFailRes.status);
     expect(authFailRes.headers.get('content-type')).toContain('application/json');
     const authFailBody = (await authFailRes.json()) as { code?: string };
     expect(authFailBody.code).toBe('SMTP_AUTH_FAILED');

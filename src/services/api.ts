@@ -92,6 +92,9 @@ function buildNonJsonErrorMessage(res: Response, bodyText: string): string {
     if (res.redirected) {
       return 'The session gateway redirected this API request to an HTML page. Refresh the page and try again.';
     }
+    if (res.status === 403) {
+      return 'Authorization or verification was rejected by the server (HTTP 403). Verify your credentials, recovery details, or authorization code and try again.';
+    }
     if (res.status === 404) {
       return 'This API endpoint is not available on the current server deployment (HTTP 404). Redeploy the full-stack server and retry.';
     }
