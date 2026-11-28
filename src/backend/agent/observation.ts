@@ -151,6 +151,19 @@ function unitCapabilities(type: string): string[] {
 }
 
 /**
+ * Strips control characters, collapses newlines, and bounds length on untrusted
+ * operational strings (directives, incident titles, district names, alerts) before
+ * serializing into the Gemini prompt observation payload.
+ */
+function sanitizeUntrustedText(text: string, maxLen = 180): string {
+  return text
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+/**
  * Observation Engine (Section 3.1 & 4.4):
  * Produces a strictly grounded, compact operational snapshot of ONLY observable
  * current world state. Never includes hidden schedules, RNG state, or future events.
@@ -167,24 +180,25 @@ export function buildWorldObservation(
     .map((ev) => ({
       tick: ev.tick,
       code: ev.code,
-      message: ev.message,
+      message: sanitizeUntrustedText(ev.message, 200),
     }));
 
   for (const alert of recentAlerts) {
-    if (!recentActivity.some((a) => a.message.includes(alert))) {
-      recentActivity.unshift({ tick: state.tick, code: 'ENV_ALERT', message: alert });
+    const cleanAlert = sanitizeUntrustedText(alert, 200);
+    if (!recentActivity.some((a) => a.message.includes(cleanAlert))) {
+      recentActivity.unshift({ tick: state.tick, code: 'ENV_ALERT', message: cleanAlert });
     }
   }
 
   return {
     mission_id: state.missionId,
-    scenario: state.scenarioName,
-    mission_objective: state.missionObjective,
+    scenario: sanitizeUntrustedText(state.scenarioName, 120),
+    mission_objective: sanitizeUntrustedText(state.missionObjective, 240),
     tick: state.tick,
     time_remaining_ticks: Math.max(0, state.maxTicks - state.tick),
     mode: state.mode,
     storm_intensity: state.stormIntensity,
-    trigger: triggerReason,
+    trigger: sanitizeUntrustedText(triggerReason, 200),
     objectives_summary: {
       verified: incidentsArr.filter((i) => i.status === 'verified').length,
       active_or_in_progress: incidentsArr.filter((i) => i.status === 'active' || i.status === 'in_progress').length,
@@ -195,7 +209,7 @@ export function buildWorldObservation(
       .filter((i) => i.status !== 'verified')
       .map((i) => ({
         incident_id: i.id,
-        title: i.title,
+        title: sanitizeUntrustedText(i.title, 140),
         type: i.type,
         district_id: i.districtId,
         status: i.status,
@@ -216,7 +230,7 @@ export function buildWorldObservation(
       })),
     districts: Object.values(state.districts).map((d) => ({
       district_id: d.id,
-      name: d.name,
+      name: sanitizeUntrustedText(d.name, 80),
       population: d.population,
       risk_level: d.riskLevel,
       infrastructure_type: d.infrastructureType,
@@ -293,7 +307,7 @@ export function buildWorldObservation(
     new_events: recentActivity,
     human_directives: state.directives
       .filter((d) => d.active)
-      .map((d) => ({ text: d.text, intent: d.parsedIntent })),
+      .map((d) => ({ text: sanitizeUntrustedText(d.text, 180), intent: d.parsedIntent })),
     safety_constraints: {
       kill_switch_active: state.killSwitch.active,
       require_high_risk_approval: state.requireHighRiskApproval,

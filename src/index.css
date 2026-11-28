@@ -5,32 +5,81 @@
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+:root {
+  color-scheme: dark;
+  --surface-canvas: #070a10;
+  --surface-panel: #0c1018;
+  --surface-elevated: #111723;
+  --surface-hover: #172031;
+  --border-subtle: rgba(148, 163, 184, 0.11);
+  --border-strong: rgba(148, 163, 184, 0.22);
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
-    background-color: #090B10;
-    color: #F1F5F9;
+    background-color: var(--surface-canvas);
+    color: #f1f5f9;
     font-family: var(--font-sans);
+    letter-spacing: 0.005em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  button,
+  input,
+  select {
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid rgba(34, 211, 238, 0.7);
+    outline-offset: 2px;
   }
 }
 
-/* Subtle tactical scrollbars */
+/* Custom sleek dark scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-track {
-  background: #0D1017;
+  background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #232A38;
-  border-radius: 2px;
+  background: rgba(148, 163, 184, 0.18);
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: rgba(148, 163, 184, 0.32);
+}
+
+/* Clean range sliders */
+input[type="range"] {
+  accent-color: #22d3ee;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

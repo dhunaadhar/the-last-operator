@@ -75,6 +75,7 @@ export class MissionController {
 
   constructor(initialScenario: ScenarioId = 'operation_blackout') {
     this.state = createInitialWorldState(initialScenario, isAIConfigured());
+    this.state.aiEnabled = true;
   }
 
   public getState(): WorldState {
@@ -128,7 +129,7 @@ export class MissionController {
       }
       this.cycleInFlight = true;
       try {
-        await runAgentCycle(this.state, { allowAI: true });
+        await runAgentCycle(this.state, { allowAI: this.state.aiEnabled !== false });
       } finally {
         this.cycleInFlight = false;
         this.broadcast();
@@ -200,7 +201,7 @@ export class MissionController {
     }
     this.cycleInFlight = true;
     try {
-      await runAgentCycle(this.state, { allowAI: true });
+      await runAgentCycle(this.state, { allowAI: this.state.aiEnabled !== false });
     } finally {
       this.cycleInFlight = false;
       this.broadcast();
@@ -254,7 +255,9 @@ export class MissionController {
       for (let i = 0; i < maxJump; i++) {
         if (!this.state.running || this.state.killSwitch.active) break;
         const isLastStep = i === maxJump - 1;
-        await runAgentCycle(this.state, { allowAI: isLastStep });
+        await runAgentCycle(this.state, {
+          allowAI: isLastStep && this.state.aiEnabled !== false,
+        });
       }
     } finally {
       this.cycleInFlight = false;
@@ -396,7 +399,13 @@ export class MissionController {
             difficulty: options?.difficulty ?? this.state.difficulty ?? 'standard',
           }
         : {};
-    this.state = createInitialWorldState(targetScenario, isAIConfigured(), resolvedOptions);
+    const previousAiEnabled = this.state.aiEnabled !== false;
+    this.state = createInitialWorldState(
+      targetScenario,
+      previousAiEnabled && isAIConfigured(),
+      resolvedOptions
+    );
+    this.state.aiEnabled = previousAiEnabled;
     if (wasKilled || meta?.clearedKillSwitch) {
       const actor = meta?.authorizedBy ?? 'AUTHORIZED_OPERATOR';
       this.recordSecurityEvent({
@@ -473,6 +482,7 @@ export class MissionController {
   }
 
   public setHighRiskApprovalGate(enabled: boolean): WorldState {
+    if (this.state.killSwitch.active) return this.state;
     this.state.requireHighRiskApproval = enabled;
     pushActivity(this.state, {
       category: 'safety',
@@ -482,6 +492,49 @@ export class MissionController {
         ? 'Human-in-the-loop approval gate ENABLED for high-risk dispatches.'
         : 'Human-in-the-loop approval gate set to autonomous policy validation.',
     });
+    this.broadcast();
+    return this.state;
+  }
+
+  public setAIEnabled(enabled: boolean): WorldState {
+    if (this.state.killSwitch.active) return this.state;
+    this.state.aiEnabled = enabled;
+    const configured = isAIConfigured();
+    this.state.aiStatus.mode = enabled && configured ? 'gemini_hybrid' : 'deterministic_fallback';
+    this.state.aiStatus.available = enabled && configured;
+    this.state.currentPlan.invalidationReason = enabled
+      ? 'Reasoning mode switched to Hybrid AI + Deterministic Policy Gateway.'
+      : 'Reasoning mode switched to Deterministic Ablation (AI bypassed by operator).';
+
+    pushActivity(this.state, {
+      category: 'commander',
+      severity: 'info',
+      code: 'AI_MODE_UPDATED',
+      message: enabled
+        ? configured
+          ? 'Reasoning Mode set to HYBRID AI (Gemini strategic planner + Policy Gateway).'
+          : 'Reasoning Mode set to HYBRID AI (awaiting GEMINI_API_KEY; deterministic fallback active).'
+        : 'Reasoning Mode set to DETERMINISTIC ABLATION (AI strategic layer disabled by operator).',
+    });
+
+    appendAuditRecord(this.state.auditLog, {
+      simTick: this.state.tick,
+      agentCycle: this.state.agentCycle,
+      eventType: 'AI_MODE_UPDATED',
+      observation: `Operator set aiEnabled=${enabled} (configured=${configured}).`,
+      decision: enabled
+        ? 'Enable Hybrid AI strategic assessment under deterministic policy gateway'
+        : 'Run pure Deterministic Operator ablation mode',
+      action: 'set_ai_mode',
+      target: enabled ? 'hybrid_ai' : 'deterministic_ablation',
+      assignedUnit: 'HUMAN_COMMANDER',
+      resourcesBefore: this.state.resources,
+      resourcesAfter: this.state.resources,
+      result: 'recorded',
+      verification: 'Reasoning mode updated cleanly',
+      planVersion: this.state.currentPlan.version,
+    });
+
     this.broadcast();
     return this.state;
   }
@@ -541,6 +594,7 @@ export class MissionController {
   }
 
   public toggleDirective(directiveId: string): WorldState {
+    if (this.state.killSwitch.active) return this.state;
     const dir = this.state.directives.find((d) => d.id === directiveId);
     if (dir) {
       dir.active = !dir.active;
@@ -551,12 +605,19 @@ export class MissionController {
   }
 
   public injectEvent(type: DisruptionType): { state: WorldState; summary: string } {
+    if (this.state.killSwitch.active) {
+      return {
+        state: this.state,
+        summary: 'Blocked: Emergency Kill Switch is active.',
+      };
+    }
     const summary = injectDisruption(this.state, type, 'COMMANDER');
     this.broadcast();
     return { state: this.state, summary };
   }
 
   public configureChaos(enabled: boolean, intervalTicks?: number): WorldState {
+    if (this.state.killSwitch.active) return this.state;
     this.state.chaosMode.enabled = enabled;
     if (intervalTicks && intervalTicks >= 4 && intervalTicks <= 30) {
       this.state.chaosMode.intervalTicks = intervalTicks;

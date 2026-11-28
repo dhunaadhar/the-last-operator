@@ -1,6 +1,7 @@
 import type {
   AuthSessionInfo,
   AuthStatusResponse,
+  BenchmarkComparisonMode,
   BenchmarkReport,
   CrisisDifficulty,
   DisruptionType,
@@ -63,30 +64,110 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
 }
 
 function buildHeaders(extra?: Record<string, string>, includeAuth = true): Record<string, string> {
-  const headers: Record<string, string> = { ...(extra ?? {}) };
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    ...(extra ?? {}),
+  };
   if (includeAuth && authToken) {
     headers.Authorization = `Bearer ${authToken}`;
   }
   return headers;
 }
 
-async function handleResponse<T>(res: Response, expectText = false, triggerAuthOn401 = true): Promise<T> {
+function isJsonContentType(contentType: string | null): boolean {
+  if (!contentType) return false;
+  const normalized = contentType.toLowerCase();
+  return normalized.includes('application/json') || normalized.includes('+json');
+}
+
+function buildNonJsonErrorMessage(res: Response, bodyText: string): string {
+  const looksLikeHtml = /^\s*<(?:!doctype|html|head|body)/i.test(bodyText);
+  if (res.status === 504) {
+    return 'The server timed out before completing the request (HTTP 504). Please try again.';
+  }
+  if (res.status === 502 || res.status === 503) {
+    return `The backend service is temporarily unavailable (HTTP ${res.status}). Please try again shortly.`;
+  }
+  if (looksLikeHtml) {
+    if (res.redirected) {
+      return 'The session gateway redirected this API request to an HTML page. Refresh the page and try again.';
+    }
+    if (res.status === 404) {
+      return 'This API endpoint is not available on the current server deployment (HTTP 404). Redeploy the full-stack server and retry.';
+    }
+    if (res.ok) {
+      return 'The server returned an HTML page instead of a JSON API response. Verify that the backend server is running and handling /api/* routes.';
+    }
+    return `The server returned an unexpected HTML error response (HTTP ${res.status}). Please try again or contact the operator.`;
+  }
+  return `Server returned an unexpected non-JSON response (HTTP ${res.status}).`;
+}
+
+export async function handleResponse<T>(
+  res: Response,
+  expectText = false,
+  triggerAuthOn401 = true
+): Promise<T> {
+  const contentType = res.headers.get('content-type');
+  const jsonResponse = isJsonContentType(contentType);
+
   if (!res.ok) {
-    const errBody = await res.json().catch(() => ({ error: res.statusText }));
+    let errMessage = '';
+    let errCode: string | undefined;
+
+    const rawBody = await res.text().catch(() => '');
+    if (jsonResponse && rawBody.trim()) {
+      try {
+        const parsed = JSON.parse(rawBody) as { error?: unknown; code?: unknown };
+        if (typeof parsed.error === 'string' && parsed.error.trim()) {
+          errMessage = parsed.error.trim();
+        }
+        if (typeof parsed.code === 'string' && parsed.code.trim()) {
+          errCode = parsed.code.trim();
+        }
+      } catch {
+        errMessage = `Server returned a malformed error response (HTTP ${res.status}).`;
+        errCode = 'INVALID_JSON_RESPONSE';
+      }
+    } else {
+      errMessage = buildNonJsonErrorMessage(res, rawBody);
+      errCode = 'NON_JSON_RESPONSE';
+    }
+
     if (res.status === 401 && triggerAuthOn401) {
       authToken = null;
       unauthorizedHandler?.();
     }
+
     throw new ApiRequestError(
-      errBody.error || `Request failed (${res.status})`,
+      errMessage || `Request failed (HTTP ${res.status})`,
       res.status,
-      errBody.code
+      errCode
     );
   }
+
   if (expectText) {
     return (await res.text()) as unknown as T;
   }
-  return res.json() as Promise<T>;
+
+  const rawBody = await res.text();
+  if (!jsonResponse) {
+    throw new ApiRequestError(
+      buildNonJsonErrorMessage(res, rawBody),
+      res.status,
+      'NON_JSON_RESPONSE'
+    );
+  }
+
+  try {
+    return JSON.parse(rawBody) as T;
+  } catch {
+    throw new ApiRequestError(
+      'The server returned malformed JSON data. Please try again.',
+      res.status,
+      'INVALID_JSON_RESPONSE'
+    );
+  }
 }
 
 async function getJson<T>(url: string, includeAuth = true): Promise<T> {
@@ -338,6 +419,10 @@ export const api = {
     return postJson('/api/mission/mode', { mode });
   },
 
+  setAIMode(enabled: boolean): Promise<WorldState> {
+    return postJson('/api/mission/ai-mode', { enabled });
+  },
+
   setApprovalGate(enabled: boolean): Promise<WorldState> {
     return postJson('/api/mission/approval-gate', { enabled });
   },
@@ -383,6 +468,8 @@ export const api = {
     runs: 1 | 5 | 10 | 25 | 50;
     baseSeed: number;
     difficulty: CrisisDifficulty;
+    comparisonMode?: BenchmarkComparisonMode;
+    allowAI?: boolean;
   }): Promise<BenchmarkJobStatus> {
     return postJson('/api/benchmark/run', params);
   },

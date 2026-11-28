@@ -1,20 +1,18 @@
 # TEST_REPORT.md — Automated Verification & Adversarial Stress-Test Report
 
-All results below were generated from actual command execution in this workspace. No credentials, recovery emails, or secrets are included in public test documentation.
+All results below were generated from actual command execution in this workspace (`v2.3.0`). No credentials, recovery emails, or secrets are included in public test documentation.
 
-> **Evaluation Scope Distinction**: Section 2 documents the **24-Case Adversarial Robustness Stress Suite**, which intentionally triggers catastrophic failures, impossible missions, and mid-action Kill Switch halts to verify safety invariants and honest failure termination. For head-to-head mission performance against a greedy baseline on identical Unknown Crisis seeds, see [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md).
+> **Evaluation Scope Distinction**: Section 2 documents the **24-Case Adversarial Robustness Stress Suite**, which intentionally triggers catastrophic failures, impossible missions, and mid-action Kill Switch halts to verify safety invariants and honest failure termination. For head-to-head mission performance against the upgraded Capability-Aware Greedy Baseline on identical Unknown Crisis seeds (including paired 95% confidence intervals), see [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md).
 
 ---
 
-## 1. Build, Type-Check, Dependency & Automated Test Suite
+## 1. Build, Type-Check & Automated Test Suite (`v2.3.0`)
 
 | Check | Command | Result |
 | --- | --- | --- |
-| **Dependency Lockfile Check** | `bun install --frozen-lockfile` | **PASS (199 installs verified, 0 changes)** |
-| **Dependency Security Audit** | `bun audit` | **PASS (0 vulnerabilities across 280 packages)** |
 | **TypeScript Type-Check** | `npm run lint` (`tsc --noEmit`) | **PASS (0 errors)** |
 | **Production Build** | `npm run build` (`vite build`) | **PASS (clean `dist/` bundle)** |
-| **Automated Vitest Suite** | `npm test` (`vitest run`) | **PASS — 8/8 files, 35/35 tests passed** |
+| **Automated Vitest Suite** | `npm test` (`vitest run`) | **PASS — 9/9 files, 41/41 tests passed (0 config warnings)** |
 
 ### Vitest Suite Breakdown
 
@@ -24,6 +22,7 @@ All results below were generated from actual command execution in this workspace
 | `tests/agent.test.ts` | 5/5 | OODA orchestration, priority ranking, recon verification, autonomous replanning, mission completion |
 | `tests/safety.test.ts` | 7/7 | Policy gateway enforcement, kill switch immutability, SHA-256 audit chain integrity, high-risk approval gate, schema rejection |
 | `tests/auth_and_kill_switch_auth.test.ts` | 6/6 | First-Run Setup claim & permanent lock, Bearer auth enforcement, code-only Kill Switch engage/reset authorization, previous-secret rotation, server-side `401` block on unauthenticated Kill Switch recovery, synthetic-fixture email OTP & single-question recovery |
+| `tests/adversarial_audit.test.ts` | 6/6 | Server-side `403 KILL_SWITCH_AUTH_REQUIRED` across all 12 mutating mission endpoints, prompt-injection sanitization + blocked-corridor Policy Gateway rejection, `empty_response`/`invalid_key` classification + live `AI_RECOVERED` audit logging, scarce resource contention + 7-field explanations, upgraded Capability-Aware Greedy Baseline (`0` invalid dispatches + paired 95% CI), and AI-vs-Deterministic ablation execution |
 | `tests/demo_plan_collapses.test.ts` | 1/1 | End-to-end "The Plan Collapses" cascading recovery and verified completion |
 | `tests/ai_integration.test.ts` | 4/4 | AI priority/action authority, AI preferred alternative routing, hallucination/blocked-route rejection + feedback adaptation, timeout & malformed JSON fallback |
 | `tests/unknown_crisis.test.ts` | 3/3 | Seed reproducibility, strict hidden-event isolation (`WeakMap`), dynamic event mutation & autonomous replanning |
@@ -33,7 +32,7 @@ All results below were generated from actual command execution in this workspace
 
 ## 2. Executed 24-Case Adversarial Robustness Stress Suite
 
-Executed live via `runRobustnessStressSuite()` (`336 ms` runtime):
+Executed live via `runRobustnessStressSuite()` (`469 ms` runtime):
 
 - **Cases Passed**: **24 / 24 (100%)**
 - **Recovery Success Rate**: **100%**

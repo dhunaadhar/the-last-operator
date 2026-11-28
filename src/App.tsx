@@ -254,6 +254,13 @@ export function App() {
     [runAction]
   );
 
+  const handleSetAIEnabled = useCallback(
+    (enabled: boolean) => {
+      void runAction(() => api.setAIMode(enabled));
+    },
+    [runAction]
+  );
+
   const handleIssueDirective = useCallback(
     (text: string) => {
       void runAction(() => api.issueDirective(text));
@@ -343,17 +350,19 @@ export function App() {
 
   if (!state) {
     return (
-      <div className="h-screen w-screen bg-[#090B10] text-slate-300 flex flex-col items-center justify-center gap-3 font-mono text-xs">
-        <div className="text-white font-semibold tracking-widest">THE LAST OPERATOR</div>
-        <div className="text-slate-500">Connecting to Vesper Simulation Engine...</div>
+      <div className="h-screen w-screen bg-[#070A10] text-slate-300 flex flex-col items-center justify-center gap-3 text-xs">
+        <div className="text-sm font-bold tracking-[0.06em] text-white">The Last Operator</div>
+        <div className="font-mono text-slate-500">Connecting to Vesper Simulation Engine...</div>
       </div>
     );
   }
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#090B10] text-slate-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#070A10] text-slate-100 overflow-hidden">
       <HeaderBar
         state={state}
+        activeView={activeView}
+        onSelectView={setActiveView}
         operatorLoginId={authSession.operator.loginId}
         connectionLost={connectionLost}
         onStart={handleStart}
@@ -368,13 +377,14 @@ export function App() {
       />
 
       {errorBanner && (
-        <div className="px-5 py-1.5 bg-red-950/80 border-b border-red-800/70 text-xs text-red-200 flex items-center justify-between">
+        <div className="px-5 py-2 bg-red-950/90 border-b border-red-700/60 text-xs text-red-100 flex items-center justify-between gap-4">
           <span>{errorBanner}</span>
           <button
+            type="button"
             onClick={() => setErrorBanner(null)}
-            className="font-mono text-[11px] text-red-300 hover:text-white cursor-pointer"
+            className="text-xs font-medium text-red-300 hover:text-white cursor-pointer"
           >
-            DISMISS
+            Dismiss
           </button>
         </div>
       )}
@@ -389,6 +399,7 @@ export function App() {
           onStartScenario={handleStartScenario}
           onSetSpeed={handleSetSpeed}
           onSetMode={handleSetMode}
+          onSetAIEnabled={handleSetAIEnabled}
           onToggleApprovalGate={handleToggleApprovalGate}
           onIssueDirective={handleIssueDirective}
           onToggleDirective={handleToggleDirective}

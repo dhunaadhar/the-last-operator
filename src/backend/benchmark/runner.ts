@@ -1,16 +1,19 @@
 import type {
   AgentAggregateStats,
   AgentRunMetrics,
+  BenchmarkComparisonMode,
   BenchmarkReport,
   BenchmarkRunComparison,
   CrisisDifficulty,
   Incident,
   OperationalUnit,
+  PairedBenchmarkStats,
   WorldState,
 } from '../../shared/types';
 import { runAgentCycle } from '../agent/orchestrator';
 import { selectToolForIncident } from '../agent/planner';
 import { transitionAgentState } from '../agent/stateMachine';
+import { SAFETY_RESERVES, validateToolPolicy } from '../policy/guardrails';
 import {
   computeMetrics,
   generateMissionReport,
@@ -29,6 +32,7 @@ export interface BenchmarkConfig {
   baseSeed: number;
   difficulty: CrisisDifficulty;
   allowAI?: boolean;
+  comparisonMode?: BenchmarkComparisonMode;
 }
 
 export interface BenchmarkProgress {
@@ -37,12 +41,23 @@ export interface BenchmarkProgress {
   currentSeed: number;
 }
 
+const APP_VERSION = '2.3.0';
+const AI_MODEL_NAME = 'gemini-4-hydrogen';
+
 export function cloneWorldStateForBenchmark(source: WorldState): WorldState {
   const clone = structuredClone(source);
   cloneHiddenSchedule(source, clone);
   return clone;
 }
 
+/**
+ * Capability- & Resource-Aware Greedy Baseline Planner:
+ * A genuinely competent opponent that respects unit capabilities, blocked/uncertain/flooded
+ * routes, fuel safety reserves, global supply limits, dependencies, and deadline urgency,
+ * operating under the exact same simulation physics and Policy Gateway — WITHOUT Gemini AI,
+ * Aerial Recon verification of conflicting routes, dependency route-clearance synthesis,
+ * priority preemption, or anti-oscillation recovery.
+ */
 export function runBaselineCycle(state: WorldState): void {
   if (state.killSwitch.active || state.paused || !state.running) return;
   state.agentCycle += 1;
@@ -85,7 +100,7 @@ export function runBaselineCycle(state: WorldState): void {
   transitionAgentState(state, 'EXECUTING');
   const activeIncidents = allIncidents
     .filter((i) => i.status === 'active' || i.status === 'deferred')
-    .sort((a, b) => greedyPriority(b) - greedyPriority(a));
+    .sort((a, b) => greedyPriority(b, state.tick) - greedyPriority(a, state.tick));
 
   let dispatched = 0;
   const usedUnits = new Set<string>();
@@ -94,9 +109,14 @@ export function runBaselineCycle(state: WorldState): void {
     const depsMet = inc.dependencies.every((depId) => state.incidents[depId]?.status === 'verified');
     if (!depsMet) continue;
 
+    // Pre-check global supply availability before selecting a unit (prevents invalid dispatches)
+    const req = inc.requiredResources;
+    if ((req.medicalSupplies ?? 0) > state.resources.medicalSupplies) continue;
+    if ((req.engineeringCapacity ?? 0) > state.resources.engineeringCapacity) continue;
+    if ((req.food ?? 0) > state.resources.food) continue;
+
     let bestUnit: OperationalUnit | null = null;
     let bestTicks = Infinity;
-    let bestFuel = 0;
 
     for (const unit of Object.values(state.units)) {
       if (usedUnits.has(unit.id)) continue;
@@ -108,11 +128,31 @@ export function runBaselineCycle(state: WorldState): void {
         avoidFlooded: unit.type !== 'rescue',
       });
       if (!path.reachable) continue;
-      if (unit.fuel < path.totalFuelCost) continue;
+
+      // Accurately check unit fuel, global fuel, and safety reserve policy (no double-counting)
+      const neededFuel = path.totalFuelCost + (req.fuel ?? 0);
+      const isCriticalHospital =
+        inc.districtId === 'north_hospital' &&
+        (state.districts.north_hospital?.backupPowerPct ?? 100) <= 30;
+      const minReserve = isCriticalHospital ? 0 : SAFETY_RESERVES.MIN_UNIT_FUEL_RESERVE;
+
+      if (unit.fuel < neededFuel) continue;
+      if (state.resources.fuel < neededFuel) continue;
+      if (unit.fuel - neededFuel < minReserve) continue;
+
+      const tool = selectToolForIncident(inc, unit);
+      const policy = validateToolPolicy(state, tool, {
+        unitId: unit.id,
+        districtId: inc.districtId,
+        incidentId: inc.id,
+        resourceCost: { ...inc.requiredResources },
+        bypassApproval: true,
+      });
+      if (!policy.allowed) continue;
+
       if (path.totalTicks < bestTicks) {
         bestTicks = path.totalTicks;
         bestUnit = unit;
-        bestFuel = path.totalFuelCost;
       }
     }
 
@@ -122,11 +162,8 @@ export function runBaselineCycle(state: WorldState): void {
         unitId: bestUnit.id,
         districtId: inc.districtId,
         incidentId: inc.id,
-        resourceCost: {
-          ...inc.requiredResources,
-          fuel: bestFuel,
-        },
-        reason: `Greedy baseline dispatch to ${inc.title}`,
+        resourceCost: { ...inc.requiredResources },
+        reason: `Capability-aware greedy baseline dispatch to ${inc.title}`,
         bypassApproval: true,
       });
       if (res.ok) {
@@ -144,7 +181,7 @@ export function runBaselineCycle(state: WorldState): void {
     if (state.stuckCounter >= 5) {
       for (const inc of activeIncidents) {
         inc.status = 'failed';
-        inc.failureReason = 'Baseline agent unable to find greedy feasible dispatch.';
+        inc.failureReason = 'Baseline agent unable to find feasible greedy dispatch.';
       }
       transitionAgentState(state, 'MISSION_FAILED');
       state.running = false;
@@ -157,17 +194,20 @@ export function runBaselineCycle(state: WorldState): void {
   computeMetrics(state);
 }
 
-function greedyPriority(inc: Incident): number {
+function greedyPriority(inc: Incident, currentTick: number): number {
+  const ticksLeft = Math.max(0, inc.deadlineTick - currentTick);
+  const deadlineUrgency = Math.max(0, 100 - ticksLeft * 3);
   return (
-    inc.severity * 0.5 +
-    Math.min(100, inc.affectedCivilians * 0.5) * 0.25 +
-    inc.infrastructureCriticality * 0.25
+    inc.severity * 0.4 +
+    deadlineUrgency * 0.25 +
+    Math.min(100, inc.affectedCivilians * 0.5) * 0.2 +
+    inc.infrastructureCriticality * 0.15
   );
 }
 
 function summarizeRun(
   state: WorldState,
-  agentName: 'baseline' | 'the_last_operator'
+  agentName: AgentRunMetrics['agentName']
 ): AgentRunMetrics {
   computeMetrics(state);
   const all = Object.values(state.incidents);
@@ -178,6 +218,20 @@ function summarizeRun(
   const civiliansRescued = all
     .filter((i) => i.type === 'evacuation')
     .reduce((s, i) => s + i.civiliansProtected, 0);
+
+  // Average ticks to verify critical incidents (severity >= 80)
+  const criticalVerified = all.filter(
+    (i) => i.severity >= 80 && i.status === 'verified' && typeof i.verifiedAtTick === 'number'
+  );
+  const criticalResolutionAvgTicks =
+    criticalVerified.length > 0
+      ? Number(
+          (
+            criticalVerified.reduce((acc, i) => acc + (i.verifiedAtTick ?? state.tick), 0) /
+            criticalVerified.length
+          ).toFixed(1)
+        )
+      : null;
 
   const recoveries = state.metrics.recoveryActions;
   const recoverySuccessCount =
@@ -206,6 +260,7 @@ function summarizeRun(
     infrastructureTotal: state.metrics.infrastructureTotal,
     missionCompletionPct: state.metrics.missionCompletionPct,
     missionTimeTicks: state.tick,
+    criticalResolutionAvgTicks,
     resourcesConsumedPct: state.metrics.resourcesConsumedPct,
     resourceWaste: state.metrics.failedActions * 4,
     failedActions: state.metrics.failedActions,
@@ -214,6 +269,8 @@ function summarizeRun(
     recoverySuccessCount,
     recoverySuccessRatePct,
     invalidActionsRejected: state.metrics.invalidActionsRejected,
+    aiCalls: state.aiStatus.totalCalls,
+    aiFallbacks: state.aiInfluence.deterministicFallbackCount,
     missionScore: state.metrics.scoreBreakdown.totalScore,
     success,
   };
@@ -240,6 +297,14 @@ function computeAggregateStats(results: AgentRunMetrics[]): AgentAggregateStats 
       0
     ) / n;
 
+  const critSamples = results
+    .map((r) => r.criticalResolutionAvgTicks)
+    .filter((v): v is number => v !== null);
+  const averageCriticalResolutionTicks =
+    critSamples.length > 0
+      ? Number((critSamples.reduce((a, b) => a + b, 0) / critSamples.length).toFixed(1))
+      : null;
+
   return {
     averageScore: Number(avgScore.toFixed(1)),
     medianScore: Number(medianScore.toFixed(1)),
@@ -261,9 +326,80 @@ function computeAggregateStats(results: AgentRunMetrics[]): AgentAggregateStats 
     averageMissionTicks: Number(
       (results.reduce((acc, r) => acc + r.missionTimeTicks, 0) / n).toFixed(1)
     ),
+    averageCriticalResolutionTicks,
     successRatePct: Number(((results.filter((r) => r.success).length / n) * 100).toFixed(1)),
     totalRecoveries: totalRec,
     totalInvalidRejected: results.reduce((acc, r) => acc + r.invalidActionsRejected, 0),
+    totalAICalls: results.reduce((acc, r) => acc + r.aiCalls, 0),
+    totalAIFallbacks: results.reduce((acc, r) => acc + r.aiFallbacks, 0),
+  };
+}
+
+/**
+ * Two-tailed 95% Student-t critical values for paired confidence interval computation.
+ */
+function tCritical95(df: number): number {
+  const table: Record<number, number> = {
+    1: 12.706,
+    2: 4.303,
+    3: 3.182,
+    4: 2.776,
+    5: 2.571,
+    6: 2.447,
+    7: 2.365,
+    8: 2.306,
+    9: 2.262,
+    10: 2.228,
+    15: 2.131,
+    20: 2.086,
+    24: 2.064,
+    25: 2.06,
+    30: 2.042,
+    40: 2.021,
+    49: 2.01,
+  };
+  if (df <= 1) return 12.706;
+  if (table[df]) return table[df];
+  if (df < 10) return table[df] ?? 2.262;
+  if (df < 20) return 2.131;
+  if (df < 30) return 2.064;
+  if (df < 50) return 2.021;
+  return 1.96;
+}
+
+function computePairedStats(deltas: number[]): PairedBenchmarkStats {
+  const n = deltas.length;
+  if (n === 0) {
+    return {
+      meanScoreDelta: 0,
+      stdDevScoreDelta: 0,
+      ci95Low: 0,
+      ci95High: 0,
+      statisticallySignificant95: false,
+    };
+  }
+  const mean = deltas.reduce((a, b) => a + b, 0) / n;
+  if (n === 1) {
+    return {
+      meanScoreDelta: Number(mean.toFixed(2)),
+      stdDevScoreDelta: 0,
+      ci95Low: Number(mean.toFixed(2)),
+      ci95High: Number(mean.toFixed(2)),
+      statisticallySignificant95: false,
+    };
+  }
+  const sampleVariance = deltas.reduce((acc, d) => acc + (d - mean) ** 2, 0) / (n - 1);
+  const sd = Math.sqrt(sampleVariance);
+  const se = sd / Math.sqrt(n);
+  const margin = tCritical95(n - 1) * se;
+  const low = mean - margin;
+  const high = mean + margin;
+  return {
+    meanScoreDelta: Number(mean.toFixed(2)),
+    stdDevScoreDelta: Number(sd.toFixed(2)),
+    ci95Low: Number(low.toFixed(2)),
+    ci95High: Number(high.toFixed(2)),
+    statisticallySignificant95: (low > 0 && high > 0) || (low < 0 && high < 0),
   };
 }
 
@@ -274,9 +410,15 @@ export async function runComparativeBenchmark(
 ): Promise<BenchmarkReport> {
   const startedAt = Date.now();
   const safeRuns = Math.max(1, Math.min(50, Math.floor(config.runs)));
+  const comparisonMode: BenchmarkComparisonMode =
+    config.comparisonMode ?? 'operator_vs_baseline';
+  const aiEnabledForOperator =
+    comparisonMode === 'ai_vs_deterministic' ? true : Boolean(config.allowAI);
+
   const operatorResults: AgentRunMetrics[] = [];
   const baselineResults: AgentRunMetrics[] = [];
   const runs: BenchmarkRunComparison[] = [];
+  const seeds: number[] = [];
 
   let operatorWins = 0;
   let baselineWins = 0;
@@ -286,6 +428,7 @@ export async function runComparativeBenchmark(
     if (abortSignal?.aborted) break;
 
     const seed = (config.baseSeed + i * 7919) >>> 0;
+    seeds.push(seed);
     onProgress?.({ completedRuns: i, totalRuns: safeRuns, currentSeed: seed });
 
     const templateState = createInitialWorldState('unknown_crisis', false, {
@@ -300,20 +443,33 @@ export async function runComparativeBenchmark(
     operatorState.paused = false;
     while (operatorState.running && operatorState.tick < operatorState.maxTicks + 2) {
       if (abortSignal?.aborted) break;
-      await runAgentCycle(operatorState, { allowAI: Boolean(config.allowAI) });
+      await runAgentCycle(operatorState, {
+        allowAI: aiEnabledForOperator,
+        bypassAICooldown: comparisonMode === 'ai_vs_deterministic',
+      });
     }
 
     baselineState.running = true;
     baselineState.paused = false;
     while (baselineState.running && baselineState.tick < baselineState.maxTicks + 2) {
       if (abortSignal?.aborted) break;
-      runBaselineCycle(baselineState);
+      if (comparisonMode === 'ai_vs_deterministic') {
+        await runAgentCycle(baselineState, { allowAI: false });
+      } else {
+        runBaselineCycle(baselineState);
+      }
     }
 
     if (abortSignal?.aborted) break;
 
-    const opMetrics = summarizeRun(operatorState, 'the_last_operator');
-    const baseMetrics = summarizeRun(baselineState, 'baseline');
+    const opMetrics = summarizeRun(
+      operatorState,
+      comparisonMode === 'ai_vs_deterministic' ? 'hybrid_ai_operator' : 'the_last_operator'
+    );
+    const baseMetrics = summarizeRun(
+      baselineState,
+      comparisonMode === 'ai_vs_deterministic' ? 'deterministic_operator' : 'baseline'
+    );
     operatorResults.push(opMetrics);
     baselineResults.push(baseMetrics);
 
@@ -347,15 +503,29 @@ export async function runComparativeBenchmark(
   }
 
   return {
-    id: `bench-${config.difficulty}-${config.baseSeed}-${Date.now().toString(36)}`,
+    id: `bench-${comparisonMode === 'ai_vs_deterministic' ? 'ablation-' : ''}${config.difficulty}-${config.baseSeed}-${Date.now().toString(36)}`,
     generatedAt: new Date().toISOString(),
+    appVersion: APP_VERSION,
+    comparisonMode,
+    operatorLabel:
+      comparisonMode === 'ai_vs_deterministic'
+        ? 'Mode A: Hybrid AI Operator'
+        : 'THE LAST OPERATOR',
+    baselineLabel:
+      comparisonMode === 'ai_vs_deterministic'
+        ? 'Mode B: Deterministic Operator'
+        : 'Capability-Aware Greedy Baseline',
+    aiModel: AI_MODEL_NAME,
+    aiEnabledForOperator,
     runsCount: runs.length,
     baseSeed: config.baseSeed,
+    seeds,
     difficulty: config.difficulty,
     durationMs: Date.now() - startedAt,
     cancelled: Boolean(abortSignal?.aborted),
     baselineStats: computeAggregateStats(baselineResults),
     operatorStats: computeAggregateStats(operatorResults),
+    pairedStats: computePairedStats(runs.map((r) => r.scoreDelta)),
     operatorWins,
     baselineWins,
     ties,

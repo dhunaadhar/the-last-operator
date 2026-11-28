@@ -16,6 +16,9 @@ interface CredentialRecoveryPanelProps {
   backLabel?: string;
 }
 
+const INPUT_CLASS =
+  'w-full px-3 py-2 text-xs rounded-lg bg-[#080B12] border border-white/[0.1] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/70 focus:ring-2 focus:ring-cyan-500/20 transition-all';
+
 export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = ({
   defaultTarget = 'login',
   lockTarget = false,
@@ -199,14 +202,14 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-white">
             {target === 'kill_switch'
               ? 'Recover Kill Switch Authorization Code'
               : 'Recover Operator Access'}
           </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          <p className="text-xs text-slate-400 mt-0.5 leading-relaxed">
             Verify identity using associated recovery email or a chosen security question.
           </p>
         </div>
@@ -214,7 +217,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
           <button
             type="button"
             onClick={onBack}
-            className="px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white border border-[#242C3D] bg-[#141924] transition-colors cursor-pointer whitespace-nowrap"
+            className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 hover:text-white border border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.07] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             {backLabel}
           </button>
@@ -223,13 +226,13 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
 
       {/* Recovery Target Selector */}
       {!lockTarget && (
-        <div className="grid grid-cols-2 gap-1 p-1 bg-[#090B10] border border-[#1E2534]">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#070A10] border border-white/[0.07]">
           <button
             type="button"
             onClick={() => handleTargetChange('login')}
-            className={`px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               target === 'login'
-                ? 'bg-[#182132] text-cyan-300 border border-cyan-500/40'
+                ? 'bg-[#141D2E] text-cyan-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -238,9 +241,9 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
           <button
             type="button"
             onClick={() => handleTargetChange('kill_switch')}
-            className={`px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
               target === 'kill_switch'
-                ? 'bg-[#182132] text-amber-300 border border-amber-500/40'
+                ? 'bg-[#141D2E] text-amber-300 shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -250,41 +253,41 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
       )}
 
       {/* Dual Recovery Method Selector */}
-      <div className="grid grid-cols-2 gap-1 p-1 bg-[#090B10] border border-[#1E2534]">
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#070A10] border border-white/[0.07]">
         <button
           type="button"
           onClick={() => handleMethodChange('email')}
-          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
             method === 'email'
-              ? 'bg-[#1A2233] text-white border border-[#2E3A52]'
+              ? 'bg-[#141D2E] text-white shadow-sm'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           <Mail className="w-3.5 h-3.5" />
-          Method 1: Recovery Email
+          Recovery Email
         </button>
         <button
           type="button"
           onClick={() => handleMethodChange('questions')}
-          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
             method === 'questions'
-              ? 'bg-[#1A2233] text-white border border-[#2E3A52]'
+              ? 'bg-[#141D2E] text-white shadow-sm'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
           <HelpCircle className="w-3.5 h-3.5" />
-          Method 2: Security Question
+          Security Question
         </button>
       </div>
 
       {error && (
-        <div className="p-3 bg-red-950/70 border border-red-700/70 text-xs text-red-200">
+        <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-200">
           {error}
         </div>
       )}
 
       {completed ? (
-        <div className="p-4 bg-emerald-950/40 border border-emerald-700/60 space-y-3">
+        <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-3">
           <div className="flex items-start gap-2.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div className="space-y-1 text-xs">
@@ -300,7 +303,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
             <button
               type="button"
               onClick={onBack}
-              className="w-full py-2 px-4 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer"
+              className="w-full py-2 px-4 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer"
             >
               {backLabel}
             </button>
@@ -312,9 +315,9 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
         </div>
       ) : method === 'email' ? (
         !challenge ? (
-          <form onSubmit={handleRequestEmailCode} className="space-y-3">
+          <form onSubmit={handleRequestEmailCode} className="space-y-3.5">
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 Associated Recovery Email
               </label>
               <input
@@ -323,10 +326,10 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                 value={emailInput}
                 onChange={(e) => setEmailInput(e.target.value)}
                 placeholder="Enter registered recovery email"
-                className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                className={INPUT_CLASS}
               />
               {options && (
-                <p className="text-[11px] text-slate-400 mt-1 font-mono">
+                <p className="text-[11px] text-slate-400 mt-1.5 font-mono leading-relaxed">
                   {options.emailRecoveryConfigured
                     ? `Registered email: ${options.maskedRecoveryEmail}${options.smtpConfigured ? ' · Live SMTP active' : ' · Configure SMTP in Secrets for email delivery'}`
                     : 'No recovery email configured yet. Set one in Security Settings or use Security Question recovery.'}
@@ -336,17 +339,17 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
             <button
               type="submit"
               disabled={submitting || !options?.emailRecoveryConfigured}
-              className="w-full py-2 px-4 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
             >
               {submitting ? 'Sending Verification Code...' : 'Send 6-Digit Verification Code'}
             </button>
           </form>
         ) : (
-          <form onSubmit={handleVerifyEmailCode} className="space-y-3">
-            <div className="p-3 bg-[#090B10] border border-[#242C3D] text-xs space-y-1.5">
+          <form onSubmit={handleVerifyEmailCode} className="space-y-3.5">
+            <div className="p-3.5 rounded-lg bg-[#080B12] border border-white/[0.08] text-xs space-y-1.5">
               <div className="text-slate-300">{challenge.message}</div>
               {challenge.testingInboxPreview && (
-                <div className="pt-2 border-t border-[#1E2534] space-y-1">
+                <div className="pt-2 border-t border-white/[0.07] space-y-1">
                   <div className="text-[11px] text-amber-300 font-medium">
                     Testing Email Dispatch Preview ({challenge.testingInboxPreview.to})
                   </div>
@@ -364,7 +367,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 6-Digit Verification Code
               </label>
               <input
@@ -374,13 +377,13 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                 value={otpInput}
                 onChange={(e) => setOtpInput(e.target.value)}
                 placeholder="Enter 6-digit code"
-                className="w-full px-3 py-2 text-xs font-mono tracking-widest bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                className={`${INPUT_CLASS} font-mono tracking-widest`}
               />
             </div>
 
             {target === 'login' && (
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
                   New Login ID (Optional — leave blank to keep current ID)
                 </label>
                 <input
@@ -388,14 +391,14 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                   value={updateLoginId}
                   onChange={(e) => setUpdateLoginId(e.target.value)}
                   placeholder="Keep existing Login ID"
-                  className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  className={INPUT_CLASS}
                 />
               </div>
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
                   {target === 'kill_switch'
                     ? 'New Kill Switch Code'
                     : 'New Password (Optional for ID lookup)'}
@@ -405,12 +408,12 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                   required={target === 'kill_switch'}
                   value={newSecret}
                   onChange={(e) => setNewSecret(e.target.value)}
-                  placeholder="Min 4 characters"
-                  className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  placeholder={target === 'kill_switch' ? 'Min 4 characters' : 'Min 6 characters'}
+                  className={INPUT_CLASS}
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-300 mb-1">
+                <label className="block text-xs font-medium text-slate-300 mb-1.5">
                   Confirm {target === 'kill_switch' ? 'New Code' : 'New Password'}
                 </label>
                 <input
@@ -419,7 +422,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                   value={confirmSecret}
                   onChange={(e) => setConfirmSecret(e.target.value)}
                   placeholder="Re-enter to confirm"
-                  className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  className={INPUT_CLASS}
                 />
               </div>
             </div>
@@ -428,7 +431,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 {submitting ? 'Verifying...' : 'Verify & Apply Recovery'}
@@ -436,7 +439,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
               <button
                 type="button"
                 onClick={() => setChallenge(null)}
-                className="py-2 px-3 text-xs font-medium text-slate-300 bg-[#141924] border border-[#242C3D] hover:text-white transition-colors cursor-pointer"
+                className="py-2.5 px-3.5 rounded-lg text-xs font-medium text-slate-300 bg-white/[0.04] border border-white/[0.09] hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
               >
                 Resend
               </button>
@@ -444,29 +447,28 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
           </form>
         )
       ) : !options?.securityQuestionsConfigured || options.securityQuestions.length === 0 ? (
-        <div className="p-4 bg-[#090B10] border border-[#242C3D] space-y-2.5 text-xs">
+        <div className="p-4 rounded-lg bg-[#080B12] border border-white/[0.08] space-y-2.5 text-xs">
           <div className="font-medium text-amber-300">No Security Questions Set Up Yet</div>
           <p className="text-slate-300 leading-relaxed">
             No personal security questions have been chosen by an authorized operator yet. Use{' '}
-            <span className="text-white font-medium">Method 1: Recovery Email</span> right now, or
-            sign in and open{' '}
-            <span className="text-white font-medium">Security → Recovery &amp; Questions</span> to
-            choose your own security questions from the options list.
+            <span className="text-white font-medium">Recovery Email</span> right now, or sign in and
+            open <span className="text-white font-medium">Security → Recovery &amp; Questions</span>{' '}
+            to choose your own security questions from the options list.
           </p>
           <button
             type="button"
             onClick={() => handleMethodChange('email')}
-            className="px-3 py-1.5 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer"
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 transition-colors cursor-pointer"
           >
             Switch to Recovery Email
           </button>
         </div>
       ) : (
-        <form onSubmit={handleVerifySecurityQuestion} className="space-y-3">
+        <form onSubmit={handleVerifySecurityQuestion} className="space-y-3.5">
           <div>
             <label
               htmlFor="recovery-question-select"
-              className="block text-xs font-medium text-slate-300 mb-1"
+              className="block text-xs font-medium text-slate-300 mb-1.5"
             >
               Choose a Security Question to Answer
             </label>
@@ -478,7 +480,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                 setQuestionAnswer('');
                 setError(null);
               }}
-              className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white focus:outline-none focus:border-cyan-500"
+              className={INPUT_CLASS}
             >
               {options.securityQuestions.map((q) => (
                 <option key={q.id} value={q.id}>
@@ -491,7 +493,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
           <div>
             <label
               htmlFor="recovery-question-answer"
-              className="block text-xs font-medium text-slate-300 mb-1"
+              className="block text-xs font-medium text-slate-300 mb-1.5"
             >
               Your Answer
             </label>
@@ -502,13 +504,13 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
               value={questionAnswer}
               onChange={(e) => setQuestionAnswer(e.target.value)}
               placeholder="Enter your answer for the selected question"
-              className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+              className={INPUT_CLASS}
             />
           </div>
 
           {target === 'login' && (
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 New Login ID (Optional — leave blank to retrieve current ID)
               </label>
               <input
@@ -516,14 +518,14 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                 value={updateLoginId}
                 onChange={(e) => setUpdateLoginId(e.target.value)}
                 placeholder="Keep existing Login ID"
-                className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                className={INPUT_CLASS}
               />
             </div>
           )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 {target === 'kill_switch'
                   ? 'New Kill Switch Code'
                   : 'New Password (Optional for ID lookup)'}
@@ -533,12 +535,12 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                 required={target === 'kill_switch'}
                 value={newSecret}
                 onChange={(e) => setNewSecret(e.target.value)}
-                placeholder="Min 4 characters"
-                className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                placeholder={target === 'kill_switch' ? 'Min 4 characters' : 'Min 6 characters'}
+                className={INPUT_CLASS}
               />
             </div>
             <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">
+              <label className="block text-xs font-medium text-slate-300 mb-1.5">
                 Confirm {target === 'kill_switch' ? 'New Code' : 'New Password'}
               </label>
               <input
@@ -547,7 +549,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
                 value={confirmSecret}
                 onChange={(e) => setConfirmSecret(e.target.value)}
                 placeholder="Re-enter to confirm"
-                className="w-full px-3 py-2 text-xs bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                className={INPUT_CLASS}
               />
             </div>
           </div>
@@ -555,7 +557,7 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
           <button
             type="submit"
             disabled={submitting}
-            className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 px-4 rounded-lg text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
           >
             <KeyRound className="w-3.5 h-3.5" />
             {submitting ? 'Verifying Answer...' : 'Verify Security Question'}

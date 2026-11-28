@@ -278,6 +278,30 @@ export async function runAgentCycle(
 
       if (aiRes.ok && aiRes.decision) {
         aiDecision = aiRes.decision;
+        if (aiRes.recoveredFromFallback) {
+          pushActivity(state, {
+            category: 'agent_decision',
+            severity: 'success',
+            code: 'AI_RECOVERED',
+            message: 'Gemini AI strategic engine recovered from prior fallback and resumed hybrid planning.',
+            result: 'RECOVERED',
+          });
+          appendAuditRecord(state.auditLog, {
+            simTick: state.tick,
+            agentCycle: state.agentCycle,
+            eventType: 'AI_RECOVERED',
+            observation: 'Gemini strategic provider returned valid grounded JSON after prior fallback.',
+            decision: 'Resume hybrid AI strategic planning under deterministic policy gateway',
+            action: 'ai_strategic_assessment',
+            target: state.missionId,
+            assignedUnit: 'AI_DECISION_ENGINE',
+            resourcesBefore: state.resources,
+            resourcesAfter: state.resources,
+            result: 'success',
+            verification: 'Hybrid AI mode restored cleanly',
+            planVersion: state.currentPlan.version,
+          });
+        }
       } else if (aiRes.errorClass !== 'none' && aiRes.errorClass !== 'no_key') {
         pushActivity(state, {
           category: 'safety',
@@ -360,7 +384,9 @@ export async function runAgentCycle(
         isReplan,
         previousObjective,
         hybrid.aiAlteredPlan,
-        envDelta.environmentalAlerts
+        envDelta.environmentalAlerts,
+        Boolean(activeRecovery),
+        hybrid.traces
       );
     }
 
@@ -507,13 +533,45 @@ function recordDecisionExplanation(
   isReplan: boolean,
   previousObjective: string | undefined,
   aiAlteredPlan: boolean,
-  recentAlerts: string[]
+  recentAlerts: string[],
+  isRecoveryCycle: boolean,
+  cycleTraces: WorldState['decisionTraces']
 ) {
   const lead = actions[0];
   let title = isReplan
     ? `Strategy Adapted — Plan v${state.currentPlan.version}`
     : `Operational Plan v${state.currentPlan.version}`;
   let explanation = '';
+
+  const hadAdapted = cycleTraces.some((t) => t.policyStatus === 'adapted');
+  const hadRejected = cycleTraces.some((t) => t.policyStatus === 'rejected');
+  const isFallback = !aiDecision && state.aiStatus.mode === 'deterministic_fallback' && state.aiStatus.lastErrorClass !== 'none';
+
+  const source: WorldState['decisionExplanations'][number]['source'] = isRecoveryCycle
+    ? 'recovery'
+    : aiDecision && hadAdapted
+      ? 'ai_adapted'
+      : aiDecision
+        ? 'gemini_ai'
+        : isFallback
+          ? 'deterministic_fallback'
+          : 'deterministic';
+
+  const policyOutcome: WorldState['decisionExplanations'][number]['policyOutcome'] = hadAdapted
+    ? 'adapted'
+    : hadRejected && actions.length === 0
+      ? 'rejected'
+      : isFallback
+        ? 'fallback'
+        : 'validated';
+
+  const nextDecision: WorldState['decisionExplanations'][number]['nextDecision'] = isReplan || isRecoveryCycle
+    ? 'replan'
+    : hadAdapted
+      ? 'adapted'
+      : actions.length === 0
+        ? 'continue'
+        : 'continue';
 
   if (aiDecision) {
     title = isReplan
@@ -557,7 +615,9 @@ function recordDecisionExplanation(
     title,
     explanation,
     tradeoff: aiDecision?.fallback_plan?.[0] ?? tradeoffNote,
-    source: aiDecision ? 'gemini_ai' : 'deterministic',
+    source,
+    policyOutcome,
+    nextDecision,
     planVersion: state.currentPlan.version,
     relatedIncidentId: lead?.incidentId,
     relatedUnitId: lead?.unitId,

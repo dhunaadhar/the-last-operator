@@ -85,6 +85,24 @@ const MAX_CHALLENGE_ATTEMPTS = 5;
 const RATE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_FAILURES_PER_WINDOW = 8;
 const LOCKOUT_MS = 2 * 60 * 1000; // 2 minutes
+const OTP_DISPATCH_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const MAX_OTP_DISPATCHES_PER_WINDOW = 5;
+const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
+const SMTP_GREETING_TIMEOUT_MS = 10_000;
+const SMTP_SOCKET_TIMEOUT_MS = 15_000;
+
+export interface MailDeliveryResult {
+  accepted: unknown[];
+  rejected?: unknown[];
+  messageId?: string;
+}
+
+export type MailSenderFn = (payload: {
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+}) => Promise<MailDeliveryResult>;
 
 function hashSecret(plain: string, normalizeLower = false): HashedSecret {
   const input = normalizeLower ? plain.trim().toLowerCase() : plain;
@@ -115,12 +133,16 @@ export function maskEmailAddress(email: string): string {
   const trimmed = email.trim();
   if (!trimmed) return 'Not configured';
   const atIdx = trimmed.indexOf('@');
-  if (atIdx <= 1) return '***@***';
+  if (atIdx <= 0 || atIdx === trimmed.length - 1) return '***@***';
   const local = trimmed.slice(0, atIdx);
   const domain = trimmed.slice(atIdx + 1);
-  const prefix = local.slice(0, Math.min(2, local.length));
-  const suffix = local.length > 4 ? local.slice(-2) : '';
-  return `${prefix}***${suffix}@${domain}`;
+  if (local.length <= 2) {
+    return `${local[0]}***@${domain}`;
+  }
+  if (local.length <= 5) {
+    return `${local[0]}***${local.slice(-1)}@${domain}`;
+  }
+  return `${local.slice(0, 2)}***${local.slice(-2)}@${domain}`;
 }
 
 function isTestRuntime(): boolean {
@@ -131,12 +153,55 @@ function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
+interface ResolvedSmtpConfig {
+  configured: boolean;
+  host: string;
+  port: number;
+  portValid: boolean;
+  secure: boolean;
+  requireTLS: boolean;
+  user: string;
+  pass: string;
+  from: string;
+}
+
+function resolveSmtpConfig(): ResolvedSmtpConfig {
+  const rawHost = process.env.SMTP_HOST?.trim() ?? '';
+  const host = rawHost
+    .replace(/^(?:smtps?|https?):\/\//i, '')
+    .replace(/\/.*$/, '')
+    .trim();
+  const user = process.env.SMTP_USER?.trim() ?? '';
+  const pass = process.env.SMTP_PASS?.trim() ?? '';
+  const rawPort = process.env.SMTP_PORT?.trim();
+  const parsedPort = rawPort ? Number(rawPort) : 587;
+  const portValid = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535;
+  const port = portValid ? parsedPort : 587;
+  const rawSecure = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const secure =
+    rawSecure === 'true' || rawSecure === '1'
+      ? true
+      : rawSecure === 'false' || rawSecure === '0'
+        ? false
+        : port === 465;
+  const requireTLS = !secure && port === 587;
+  const from = process.env.SMTP_FROM?.trim() || user || 'no-reply@the-last-operator.local';
+
+  return {
+    configured: Boolean(host && user && pass && portValid),
+    host,
+    port,
+    portValid,
+    secure,
+    requireTLS,
+    user,
+    pass,
+    from,
+  };
+}
+
 function isSmtpConfigured(): boolean {
-  return Boolean(
-    process.env.SMTP_HOST?.trim() &&
-      process.env.SMTP_USER?.trim() &&
-      process.env.SMTP_PASS?.trim()
-  );
+  return resolveSmtpConfig().configured;
 }
 
 function getAuthStorePath(): string {
@@ -218,6 +283,8 @@ export class OperatorAuthService {
   private sessions = new Map<string, SessionRecord>();
   private emailChallenges = new Map<string, EmailChallenge>();
   private rateLimits = new Map<string, RateLimitBucket>();
+  private otpDispatchHistory = new Map<string, number[]>();
+  private testMailSender: MailSenderFn | null = null;
 
   constructor() {
     this.record = this.loadOrInitialize();
@@ -383,10 +450,17 @@ export class OperatorAuthService {
     return this.issueSession(created.loginId);
   }
 
+  public setMailSenderForTests(sender: MailSenderFn | null) {
+    if (!isTestRuntime()) return;
+    this.testMailSender = sender;
+  }
+
   public resetForTests(seed?: TestAuthSeed | null) {
     this.sessions.clear();
     this.emailChallenges.clear();
     this.rateLimits.clear();
+    this.otpDispatchHistory.clear();
+    this.testMailSender = null;
 
     if (seed === null) {
       this.record = null;
@@ -468,6 +542,33 @@ export class OperatorAuthService {
 
   private clearFailures(bucketKey: string) {
     this.rateLimits.delete(bucketKey);
+  }
+
+  private assertOtpDispatchAllowed(clientKey: string) {
+    const now = Date.now();
+    const recent = (this.otpDispatchHistory.get(clientKey) ?? []).filter(
+      (ts) => now - ts < OTP_DISPATCH_WINDOW_MS
+    );
+    if (recent.length >= MAX_OTP_DISPATCHES_PER_WINDOW) {
+      const oldest = recent[0];
+      const waitSec = Math.max(1, Math.ceil((oldest + OTP_DISPATCH_WINDOW_MS - now) / 1000));
+      this.otpDispatchHistory.set(clientKey, recent);
+      throw new AuthError(
+        `Too many verification code requests. Try again in ${waitSec} seconds.`,
+        429,
+        'RATE_LIMITED'
+      );
+    }
+    this.otpDispatchHistory.set(clientKey, recent);
+  }
+
+  private recordOtpDispatch(clientKey: string) {
+    const now = Date.now();
+    const recent = (this.otpDispatchHistory.get(clientKey) ?? []).filter(
+      (ts) => now - ts < OTP_DISPATCH_WINDOW_MS
+    );
+    recent.push(now);
+    this.otpDispatchHistory.set(clientKey, recent);
   }
 
   public getProfile(): OperatorProfile {
@@ -769,15 +870,14 @@ export class OperatorAuthService {
     }
 
     this.clearFailures(bucketKey);
+    this.assertOtpDispatchAllowed(clientKey);
 
-    const smtpHost = process.env.SMTP_HOST?.trim();
-    const smtpUser = process.env.SMTP_USER?.trim();
-    const smtpPass = process.env.SMTP_PASS?.trim();
-    const smtpPort = Number(process.env.SMTP_PORT || 587);
-    const smtpFrom = process.env.SMTP_FROM?.trim() || smtpUser || 'no-reply@the-last-operator.local';
-    const smtpEnabled = Boolean(smtpHost && smtpUser && smtpPass) && !isTestRuntime();
+    const smtp = resolveSmtpConfig();
+    const useTestTransport = isTestRuntime() && this.testMailSender !== null;
+    const smtpEnabled = (smtp.configured && !isTestRuntime()) || useTestTransport;
     const allowPreview =
-      isTestRuntime() || (!isProductionRuntime() && process.env.ALLOW_DEV_RECOVERY_PREVIEW === 'true');
+      (isTestRuntime() && !useTestTransport) ||
+      (!isProductionRuntime() && process.env.ALLOW_DEV_RECOVERY_PREVIEW === 'true');
 
     // SECURITY: Never leak raw OTPs in HTTP responses when SMTP is unset in production
     // or in normal runtime without explicit dev-preview opt-in!
@@ -797,7 +897,7 @@ export class OperatorAuthService {
     }
 
     const challengeId = `rec_${crypto.randomBytes(12).toString('hex')}`;
-    const rawCode = String(crypto.randomInt(100000, 999999));
+    const rawCode = String(crypto.randomInt(100000, 1000000));
 
     this.emailChallenges.set(challengeId, {
       challengeId,
@@ -814,33 +914,60 @@ export class OperatorAuthService {
       target === 'kill_switch'
         ? '[THE LAST OPERATOR] Kill Switch Authorization Code Recovery'
         : '[THE LAST OPERATOR] Operator Login ID & Password Recovery Code';
+    const textBody = [
+      'THE LAST OPERATOR — Command Authorization Recovery',
+      '',
+      `Target: ${target === 'kill_switch' ? 'Kill Switch Authorization Code' : 'Operator Login ID & Password'}`,
+      `One-Time 6-Digit Verification Code: ${rawCode}`,
+      '',
+      'This code expires in 10 minutes and can only be used once.',
+      'If you did not request this code, ignore this message and review your Command Center audit log.',
+    ].join('\n');
 
-    if (smtpEnabled && smtpHost && smtpUser && smtpPass) {
+    if (smtpEnabled) {
+      let transporter: ReturnType<typeof nodemailer.createTransport> | null = null;
       try {
-        const transporter = nodemailer.createTransport({
-          host: smtpHost,
-          port: smtpPort,
-          secure: smtpPort === 465,
-          auth: {
-            user: smtpUser,
-            pass: smtpPass,
-          },
-        });
-        await transporter.sendMail({
-          from: smtpFrom,
-          to: rec.recoveryEmail,
-          subject,
-          text: [
-            'THE LAST OPERATOR — Command Authorization Recovery',
-            '',
-            `Target: ${target === 'kill_switch' ? 'Kill Switch Authorization Code' : 'Operator Login ID & Password'}`,
-            `One-Time 6-Digit Verification Code: ${rawCode}`,
-            '',
-            'This code expires in 10 minutes and can only be used once.',
-            'If you did not request this code, ignore this message and review your Command Center audit log.',
-          ].join('\n'),
-        });
+        let info: MailDeliveryResult;
+        if (useTestTransport && this.testMailSender) {
+          info = await this.testMailSender({
+            from: smtp.from,
+            to: rec.recoveryEmail,
+            subject,
+            text: textBody,
+          });
+        } else {
+          transporter = nodemailer.createTransport({
+            host: smtp.host,
+            port: smtp.port,
+            secure: smtp.secure,
+            requireTLS: smtp.requireTLS,
+            connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+            greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+            socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
+            auth: {
+              user: smtp.user,
+              pass: smtp.pass,
+            },
+          });
+          info = await transporter.sendMail({
+            from: smtp.from,
+            to: rec.recoveryEmail,
+            subject,
+            text: textBody,
+          });
+        }
 
+        const acceptedCount = Array.isArray(info?.accepted) ? info.accepted.length : 0;
+        if (acceptedCount === 0) {
+          this.emailChallenges.delete(challengeId);
+          throw new AuthError(
+            'The mail provider did not accept the recovery email recipient. Verify the recovery address and SMTP sender settings, or use Security Question recovery.',
+            502,
+            'SMTP_DELIVERY_REJECTED'
+          );
+        }
+
+        this.recordOtpDispatch(clientKey);
         return {
           challengeId,
           target,
@@ -849,18 +976,52 @@ export class OperatorAuthService {
           deliveryMode: 'smtp',
           message: `Verification code sent via SMTP to ${maskedEmail}.`,
         };
-      } catch {
-        // Never leak the verification code in HTTP JSON if SMTP delivery fails!
+      } catch (err) {
+        // Never leak the verification code or SMTP credentials if delivery fails!
         this.emailChallenges.delete(challengeId);
+        if (err instanceof AuthError) {
+          throw err;
+        }
+        const smtpErr = err as { code?: string; responseCode?: number; command?: string };
+        console.error('[AuthService] SMTP delivery failed', {
+          code: smtpErr?.code ?? 'UNKNOWN',
+          responseCode: smtpErr?.responseCode ?? null,
+          command: smtpErr?.command ?? null,
+        });
+        const code = String(smtpErr?.code ?? '').toUpperCase();
+        if (code === 'ETIMEDOUT' || code === 'ESOCKET') {
+          throw new AuthError(
+            'SMTP server connection timed out before accepting the recovery email. Verify SMTP host/port settings or use Security Question recovery.',
+            504,
+            'SMTP_TIMEOUT'
+          );
+        }
+        if (code === 'EAUTH' || smtpErr?.responseCode === 535) {
+          throw new AuthError(
+            'SMTP authentication failed. Verify SMTP_USER and SMTP_PASS (use an App Password for Gmail) or use Security Question recovery.',
+            502,
+            'SMTP_AUTH_FAILED'
+          );
+        }
+        if (code === 'ECONNECTION' || code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EDNS') {
+          throw new AuthError(
+            'Unable to reach the configured SMTP server. Check SMTP_HOST and SMTP_PORT or use Security Question recovery.',
+            502,
+            'SMTP_UNREACHABLE'
+          );
+        }
         throw new AuthError(
           'Unable to send recovery email via configured SMTP server. Check SMTP credentials and try again, or use Security Question recovery.',
           502,
           'SMTP_DELIVERY_FAILED'
         );
+      } finally {
+        transporter?.close();
       }
     }
 
     // Explicit test / dev-opt-in preview path only
+    this.recordOtpDispatch(clientKey);
     return {
       challengeId,
       target,
@@ -983,8 +1144,10 @@ export class OperatorAuthService {
     const now = new Date().toISOString();
 
     if (target === 'login') {
+      let credentialMutated = false;
       if (newLoginId && newLoginId.trim().length >= 2) {
         rec.loginId = newLoginId.trim();
+        credentialMutated = true;
       }
       if (newSecret && newSecret.length > 0) {
         if (newSecret.length < 6 || newSecret.length > 64) {
@@ -992,7 +1155,15 @@ export class OperatorAuthService {
         }
         rec.passwordHash = hashSecret(newSecret, false);
         rec.passwordUpdatedAt = now;
+        credentialMutated = true;
+      }
+      if (credentialMutated) {
         this.sessions.clear();
+      }
+      for (const [id, ch] of this.emailChallenges.entries()) {
+        if (ch.target === 'login') {
+          this.emailChallenges.delete(id);
+        }
       }
       this.persist(rec);
       return {
@@ -1015,6 +1186,11 @@ export class OperatorAuthService {
     }
     rec.killSwitchCodeHash = hashSecret(cleanedCode, false);
     rec.killSwitchCodeUpdatedAt = now;
+    for (const [id, ch] of this.emailChallenges.entries()) {
+      if (ch.target === 'kill_switch') {
+        this.emailChallenges.delete(id);
+      }
+    }
     this.persist(rec);
 
     return {

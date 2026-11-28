@@ -1,5 +1,22 @@
 # CHANGELOG.md — THE LAST OPERATOR Release & Hardening Log
 
+## v2.3.0 — Competition-Grade Kill Switch Hardening, Prompt-Injection Defense, Scientific Benchmark & AI Ablation
+
+### Security & AI Safety Hardening
+- **Closed Remaining Server-Side Kill Switch Bypass Paths (`server.ts`, `src/backend/controller.ts`)**: Added `requireKillSwitchInactive()` returning HTTP `403 KILL_SWITCH_AUTH_REQUIRED` across all 12 mutating `/api/mission/*` endpoints (`start`, `pause`, `resume`, `skip-event`, `mode`, `ai-mode`, `approval-gate`, `directive`, `directive/toggle`, `inject`, `chaos`, `approve`) and added matching controller guards on `toggleDirective`, `injectEvent`, `configureChaos`, `setHighRiskApprovalGate`, and `setAIEnabled`.
+- **Prompt-Injection Boundary & AI Error Recovery (`src/backend/agent/observation.ts`, `src/backend/agent/aiAdvisor.ts`, `src/backend/agent/orchestrator.ts`)**: Added `sanitizeUntrustedText()` stripping control chars/newlines and bounding untrusted operational text, framed prompts with `<UNTRUSTED_OBSERVATION_JSON>` data boundaries, added `invalid_key` and `empty_response` error classifications, and logged `AI_RECOVERED` in both Activity Stream and SHA-256 audit log upon recovery from fallback.
+
+### Scientific Benchmark Credibility & AI Ablation
+- **Upgraded Baseline to Capability- & Resource-Aware Greedy Planner (`src/backend/benchmark/runner.ts`)**: Eliminated transit fuel double-counting and added `SAFETY_RESERVES`, global supply, deadline urgency, and `validateToolPolicy()` capability pre-checks — reducing baseline invalid dispatches from `195 / 392 / 733` to **`0 / 0 / 0`** across all 75 paired seeds.
+- **Paired 95% Confidence Intervals, Ablation Mode & CSV Export (`src/backend/benchmark/runner.ts`, `src/components/BenchmarkView.tsx`, `src/components/ControlSidebar.tsx`)**: Added Student-t 95% CIs (`pairedStats`), `averageCriticalResolutionTicks`, `totalAICalls`/`totalAIFallbacks`, reproducibility metadata (`appVersion`, `seeds[]`, `aiModel`), live **Hybrid AI vs. Deterministic** reasoning toggle (`POST /api/mission/ai-mode`), **AI vs. Deterministic Ablation** benchmark mode (`comparisonMode: 'ai_vs_deterministic'`), and **Export CSV** alongside JSON.
+- **Observable 7-Field Decision Explanations (`src/components/OperationsPanel.tsx`, `src/backend/agent/orchestrator.ts`)**: Upgraded Decision Explanations cards with clear attribution badges (`GEMINI AI`, `AI-ADAPTED`, `DET FALLBACK`, `RECOVERY`, `COMMANDER`, `DETERMINISTIC`) and structured Situation, Reasoning, Action, Policy Outcome, Trade-off, and Next Decision fields.
+
+### Adversarial Testing & Build Hygiene
+- **Adversarial Audit Test Suite (`tests/adversarial_audit.test.ts`)**: Added 6 end-to-end adversarial judge tests verifying Kill Switch `403` enforcement across all 12 endpoints, prompt-injection sanitization + Policy Gateway rejection, `empty_response`/`invalid_key`/`AI_RECOVERED` lifecycle, scarce resource contention, upgraded Capability-Aware Greedy Baseline (`0` invalid dispatches + 95% CI), and AI-vs-Deterministic ablation (**9/9 files, 41/41 tests passing**).
+- **Build & Identity Polish (`vite.config.ts`, `index.html`)**: Replaced deprecated `__dirname` with `import.meta.dirname` (zero Vitest 5 config warnings) and added crisp inline SVG tactical favicon.
+
+---
+
 ## v2.2.0 — Judge-Readiness Security Hardening, Autonomy Side-Effect Fix & Real Visual Verification
 
 ### Security Hardening

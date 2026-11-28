@@ -49,8 +49,8 @@ In `src/backend/simulation/unknownCrisis.ts`, procedural crisis generation uses 
 `src/backend/benchmark/runner.ts` ensures scientifically fair comparison:
 1. One authoritative `templateState` is created via `createInitialWorldState('unknown_crisis', false, { seed, difficulty })`.
 2. `cloneWorldStateForBenchmark(templateState)` executes `structuredClone(source)` AND calls `cloneHiddenSchedule(source, clone)` to attach an independent copy of the exact same hidden event queue.
-3. **THE LAST OPERATOR** (`runAgentCycle`) and the **Competent Greedy Baseline** (`runBaselineCycle`) execute in complete isolation on identical initial conditions, physics, tool gateway, and verification rules.
-4. Multi-run jobs (`1, 5, 10, 25, 50` runs) yield between runs with `setImmediate` and accept an `AbortController` signal for instant cancellation without blocking SSE or HTTP requests.
+3. **THE LAST OPERATOR** (`runAgentCycle`) and either the **Capability- & Resource-Aware Greedy Baseline** (`runBaselineCycle`, `0` invalid dispatches) or the **Deterministic Operator** (`comparisonMode: 'ai_vs_deterministic'` ablation) execute in complete isolation on identical initial conditions, physics, tool gateway, and verification rules.
+4. Multi-run jobs (`1, 5, 10, 25, 50` runs, prime stride `7919`) yield between runs with `setImmediate`, compute Student-t paired 95% confidence intervals (`pairedStats`), record reproducibility metadata (`appVersion`, `seeds[]`, `aiModel`), export JSON/CSV, and accept an `AbortController` signal for instant cancellation without blocking SSE or HTTP requests.
 
 ---
 
@@ -83,17 +83,18 @@ In `src/backend/simulation/unknownCrisis.ts`, procedural crisis generation uses 
 | `/api/state` | `GET` | Bearer | Authoritative `WorldState` snapshot |
 | `/api/events` | `GET` | Bearer | Authenticated real-time Server-Sent Events stream |
 | `/api/ai/status` | `GET` | Bearer | AI engine status & `aiInfluence` counters (never exposes keys) |
-| `/api/mission/start` | `POST` | Bearer | Start scenario (`operation_blackout`, `the_plan_collapses`, `unknown_crisis` + `seed`, `difficulty`); blocked (`403`) if Kill Switch active |
-| `/api/mission/pause` / `resume` | `POST` | Bearer | Pause or resume autonomous loop |
-| `/api/mission/skip-event` | `POST` | Bearer | Demo resilience: safely advance to next disruption tick |
+| `/api/mission/start` | `POST` | Bearer | Start scenario (`operation_blackout`, `the_plan_collapses`, `unknown_crisis` + `seed`, `difficulty`); `403` if Kill Switch active |
+| `/api/mission/pause` / `resume` | `POST` | Bearer | Pause or resume autonomous loop (`403` if Kill Switch active) |
+| `/api/mission/skip-event` | `POST` | Bearer | Demo resilience: safely advance to next disruption tick (`403` if Kill Switch active) |
 | `/api/mission/reset` | `POST` | Bearer | Reset mission; requires verified Kill Switch `authorizationCode` when Kill Switch is active |
 | `/api/mission/emergency-stop` | `POST` | Bearer | Activate Emergency Kill Switch immediately; requires verified Kill Switch `authorizationCode` (code only) |
-| `/api/mission/speed` / `mode` | `POST` | Bearer | Adjust speed (`1x..8x`) or posture (`autonomous`, `command`, `crisis`) |
-| `/api/mission/approval-gate` / `approve` | `POST` | Bearer | Toggle or resolve human-in-the-loop high-risk approval |
-| `/api/mission/directive` / `directive/toggle` | `POST` | Bearer | Issue or toggle commander strategic directives |
-| `/api/mission/inject` / `chaos` | `POST` | Bearer | Inject any of 13 live disruptions or configure Chaos Mode |
+| `/api/mission/speed` / `mode` | `POST` | Bearer | Adjust speed (`1x..8x`) or posture (`autonomous`, `command`, `crisis`; `mode` returns `403` if Kill Switch active) |
+| `/api/mission/ai-mode` | `POST` | Bearer | Toggle live **Hybrid AI** vs. **Deterministic Ablation** (`{ enabled: boolean }`; `403` if Kill Switch active) |
+| `/api/mission/approval-gate` / `approve` | `POST` | Bearer | Toggle or resolve human-in-the-loop high-risk approval (`403` if Kill Switch active) |
+| `/api/mission/directive` / `directive/toggle` | `POST` | Bearer | Issue or toggle commander strategic directives (`403` if Kill Switch active) |
+| `/api/mission/inject` / `chaos` | `POST` | Bearer | Inject any of 13 live disruptions or configure Chaos Mode (`403` if Kill Switch active) |
 | `/api/mission/report` | `GET` | Bearer | Structured after-action `MissionReport` JSON |
 | `/api/mission/audit` | `GET` | Bearer | Tamper-evident SHA-256 audit log JSON |
 | `/api/mission/audit-report` | `GET` | Bearer | Human-readable plain-text mission audit report (`.txt`) |
-| `/api/benchmark/run` / `status` / `cancel` | `POST`/`GET` | Bearer | Run, poll, or cancel 1–50 seed comparative benchmarks |
+| `/api/benchmark/run` / `status` / `cancel` | `POST`/`GET` | Bearer | Run, poll, or cancel 1–50 seed comparative benchmarks (`operator_vs_baseline` or `ai_vs_deterministic`) |
 | `/api/stress/run` / `status` / `cancel` | `POST`/`GET` | Bearer | Run, poll, or cancel the 24-case robustness stress suite |

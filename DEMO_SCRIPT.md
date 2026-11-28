@@ -28,11 +28,11 @@
 
 ---
 
-## Act 3 — Quantitative Proof: Comparative Benchmark & Stress Suite (1:50 – 2:35)
+## Act 3 — Quantitative Proof: Comparative Benchmark, Ablation & Stress Suite (1:50 – 2:35)
 1. Click **Benchmark (vs. Baseline)** in the left sidebar.
-2. Select **10** (or **25**) runs at **Standard**, **Severe**, or **Extreme** difficulty and click **Run Benchmark** (completes in `<1 second`).
-3. Highlight the real side-by-side table: identical cloned seeds, honest win/loss/tie record, higher mission score, and dramatically higher mission success rate with `0` invalid gateway dispatches.
-4. Click **Stress Test (24 Edge Cases)** and click **Run Stress Suite** (`~0.3s`): show **24/24 PASS** including hallucinated AI rejection + adaptation, AI timeout fallback, anti-oscillation guard, impossible mission safe-stop, and mid-action Kill Switch verification.
+2. Select **vs. Baseline** (or **AI vs. Det Ablation** when `GEMINI_API_KEY` is configured), choose **10** or **25** runs at **Standard**, **Severe**, or **Extreme** difficulty, and click **Run Benchmark** (completes in `~1 second`).
+3. Highlight the honest side-by-side table: identical cloned seeds, Capability-Aware Greedy Baseline with `0 vs 0` invalid dispatches, paired **95% Confidence Interval**, honest Win/Loss/Tie ledger, and one-click **JSON / CSV** export.
+4. Click **Stress Test (24 Edge Cases)** and click **Run Stress Suite** (`~0.4s`): show **24/24 PASS** including hallucinated AI rejection + adaptation, AI timeout fallback, anti-oscillation guard, impossible mission safe-stop, and mid-action Kill Switch verification.
 
 ---
 

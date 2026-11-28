@@ -268,8 +268,10 @@ export interface DecisionExplanation {
   riskLevel?: RiskLevel;
   expectedOutcome?: string;
   verificationStatus?: 'pending' | 'verified' | 'failed';
+  policyOutcome?: 'validated' | 'adapted' | 'rejected' | 'awaiting_approval' | 'fallback';
+  nextDecision?: 'continue' | 'adapted' | 'replan' | 'halt';
   tradeoff?: string;
-  source: 'gemini_ai' | 'deterministic';
+  source: 'gemini_ai' | 'ai_adapted' | 'deterministic' | 'deterministic_fallback' | 'recovery' | 'commander';
   planVersion: number;
   relatedIncidentId?: string;
   relatedUnitId?: string;
@@ -461,6 +463,8 @@ export interface AIInfluenceMetrics {
 export type AIErrorClass =
   | 'none'
   | 'no_key'
+  | 'invalid_key'
+  | 'empty_response'
   | 'timeout'
   | 'rate_limited'
   | 'invalid_json'
@@ -640,6 +644,7 @@ export interface WorldState {
   auditChainValid: boolean;
   replaySnapshots: ReplaySnapshot[];
   aiStatus: AIEngineStatus;
+  aiEnabled?: boolean;
   metrics: MissionMetrics;
   stuckCounter: number;
   safetyInterventions: number;
@@ -648,8 +653,10 @@ export interface WorldState {
 }
 
 // Benchmark & Comparative Evaluation Types (Section 5)
+export type BenchmarkComparisonMode = 'operator_vs_baseline' | 'ai_vs_deterministic';
+
 export interface AgentRunMetrics {
-  agentName: 'baseline' | 'the_last_operator';
+  agentName: 'baseline' | 'the_last_operator' | 'deterministic_operator' | 'hybrid_ai_operator';
   seed: number;
   finalState: AgentState;
   objectivesCompleted: number;
@@ -662,6 +669,7 @@ export interface AgentRunMetrics {
   infrastructureTotal: number;
   missionCompletionPct: number;
   missionTimeTicks: number;
+  criticalResolutionAvgTicks: number | null;
   resourcesConsumedPct: number;
   resourceWaste: number;
   failedActions: number;
@@ -670,6 +678,8 @@ export interface AgentRunMetrics {
   recoverySuccessCount: number;
   recoverySuccessRatePct: number;
   invalidActionsRejected: number;
+  aiCalls: number;
+  aiFallbacks: number;
   missionScore: number;
   success: boolean;
 }
@@ -698,21 +708,40 @@ export interface AgentAggregateStats {
   averageFailedActions: number;
   averageReplans: number;
   averageMissionTicks: number;
+  averageCriticalResolutionTicks: number | null;
   successRatePct: number;
   totalRecoveries: number;
   totalInvalidRejected: number;
+  totalAICalls: number;
+  totalAIFallbacks: number;
+}
+
+export interface PairedBenchmarkStats {
+  meanScoreDelta: number;
+  stdDevScoreDelta: number;
+  ci95Low: number;
+  ci95High: number;
+  statisticallySignificant95: boolean;
 }
 
 export interface BenchmarkReport {
   id: string;
   generatedAt: string;
+  appVersion: string;
+  comparisonMode: BenchmarkComparisonMode;
+  operatorLabel: string;
+  baselineLabel: string;
+  aiModel: string;
+  aiEnabledForOperator: boolean;
   runsCount: number;
   baseSeed: number;
+  seeds: number[];
   difficulty: CrisisDifficulty;
   durationMs: number;
   cancelled: boolean;
   baselineStats: AgentAggregateStats;
   operatorStats: AgentAggregateStats;
+  pairedStats: PairedBenchmarkStats;
   operatorWins: number;
   baselineWins: number;
   ties: number;

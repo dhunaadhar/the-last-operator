@@ -19,7 +19,6 @@ import type {
   District,
   Incident,
   OperationalUnit,
-  RouteEdge,
   WorldState,
 } from '../shared/types';
 
@@ -36,14 +35,14 @@ interface CityMapProps {
   onSelect: (entity: SelectedEntity) => void;
 }
 
-const STATE_MACHINE_FLOW: AgentState[] = [
-  'OBSERVING',
-  'ASSESSING',
-  'PLANNING',
-  'EXECUTING',
-  'VERIFYING',
-  'REPLANNING',
-  'RECOVERING',
+const STATE_MACHINE_FLOW: Array<{ id: AgentState; label: string }> = [
+  { id: 'OBSERVING', label: 'Observe' },
+  { id: 'ASSESSING', label: 'Assess' },
+  { id: 'PLANNING', label: 'Plan' },
+  { id: 'EXECUTING', label: 'Execute' },
+  { id: 'VERIFYING', label: 'Verify' },
+  { id: 'REPLANNING', label: 'Replan' },
+  { id: 'RECOVERING', label: 'Recover' },
 ];
 
 function getUnitCoords(
@@ -62,9 +61,8 @@ function getUnitCoords(
   }
   const base = districts[unit.currentDistrictId];
   if (!base) return { x: 500, y: 300 };
-  // Offset idle/operating units cleanly around district perimeter so they never stack invisibly
-  const angle = (indexOffset * 1.25) - 0.6;
-  const radius = 38;
+  const angle = indexOffset * 1.25 - 0.6;
+  const radius = 40;
   return {
     x: base.x + Math.cos(angle) * radius,
     y: base.y + Math.sin(angle) * radius,
@@ -72,18 +70,18 @@ function getUnitCoords(
 }
 
 function getUnitColor(type: OperationalUnit['type'], status: OperationalUnit['status']): string {
-  if (status === 'disabled' || status === 'unavailable') return '#EF4444';
+  if (status === 'disabled' || status === 'unavailable') return '#F87171';
   switch (type) {
     case 'rescue':
-      return '#06B6D4';
+      return '#22D3EE';
     case 'medical':
-      return '#10B981';
+      return '#34D399';
     case 'logistics':
-      return '#F59E0B';
+      return '#FBBF24';
     case 'engineering':
-      return '#38BDF8';
+      return '#60A5FA';
     case 'recon':
-      return '#A78BFA';
+      return '#C084FC';
   }
 }
 
@@ -91,7 +89,7 @@ function getDistrictBorderColor(dist: District): string {
   if (dist.riskLevel === 'critical') return '#EF4444';
   if (dist.riskLevel === 'high') return '#F59E0B';
   if (dist.infrastructureHealth >= 85 && dist.riskLevel === 'low') return '#10B981';
-  return '#334155';
+  return '#2A364B';
 }
 
 export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) => {
@@ -100,7 +98,6 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
   const units = Object.values(state.units);
   const incidents = Object.values(state.incidents);
 
-  // Determine which route edges are currently part of an active unit trajectory or planned path
   const activeEdgeIds = useMemo(() => {
     const set = new Set<string>();
     for (const u of units) {
@@ -143,46 +140,45 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
   }, [units, state.districts]);
 
   return (
-    <div className="flex flex-col h-full bg-[#0A0D13] border-r border-[#1E2534] min-h-0">
-      {/* Agent State Machine Strip */}
-      <div className="flex items-center justify-between gap-4 px-4 py-2 bg-[#0E121B] border-b border-[#1E2534] text-[11px] font-mono overflow-x-auto shrink-0">
-        <div className="flex items-center gap-1.5 whitespace-nowrap">
-          <span className="text-slate-500 mr-1">AGENT LOOP</span>
+    <div className="flex flex-col h-full bg-[#070A10] border-r border-white/[0.08] min-h-0">
+      {/* Agent Loop Strip */}
+      <div className="flex items-center justify-between gap-3 px-3.5 py-2 bg-[#0B0F17] border-b border-white/[0.07] text-[11px] shrink-0">
+        <div className="flex items-center gap-0.5 whitespace-nowrap min-w-0 overflow-x-auto">
           {STATE_MACHINE_FLOW.map((st, idx) => {
-            const active = state.agentState === st;
+            const active = state.agentState === st.id;
             const tone = active
-              ? st === 'REPLANNING' || st === 'RECOVERING'
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
-                : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60'
-              : 'text-slate-500 border-transparent';
+              ? st.id === 'REPLANNING' || st.id === 'RECOVERING'
+                ? 'bg-amber-400/15 text-amber-300 font-semibold'
+                : 'bg-cyan-400/15 text-cyan-300 font-semibold'
+              : 'text-slate-500';
             return (
-              <React.Fragment key={st}>
-                <span className={`px-1.5 py-0.5 border ${tone}`}>
-                  {st}
+              <React.Fragment key={st.id}>
+                <span className={`px-1.5 py-0.5 rounded-md transition-colors ${tone}`}>
+                  {st.label}
                 </span>
                 {idx < STATE_MACHINE_FLOW.length - 1 && (
-                  <span className="text-slate-700" aria-hidden="true">→</span>
+                  <span className="text-slate-700 text-[10px]" aria-hidden="true">
+                    /
+                  </span>
                 )}
               </React.Fragment>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-3 text-slate-400 whitespace-nowrap shrink-0 tabular-nums">
-          <span>VESPER SECTOR</span>
-          <span className="text-slate-600">·</span>
-          <span>STORM CAT {state.stormIntensity}/5</span>
-          <span className="text-slate-600">·</span>
-          <span>PLAN v{state.currentPlan.version}</span>
-          <span className="text-slate-600">·</span>
-          <span>CYCLE #{state.agentCycle}</span>
+        <div className="flex items-center gap-2 text-slate-400 font-mono text-[11px] whitespace-nowrap shrink-0 tabular-nums">
+          <span>Storm Cat {state.stormIntensity}/5</span>
+          <span className="text-slate-700" aria-hidden="true">·</span>
+          <span>Plan v{state.currentPlan.version}</span>
+          <span className="text-slate-700 hidden 2xl:inline" aria-hidden="true">·</span>
+          <span className="hidden 2xl:inline">Cycle {state.agentCycle}</span>
         </div>
       </div>
 
       {/* Main Interactive Tactical Map Stage */}
-      <div className="relative flex-1 min-h-[340px] overflow-hidden bg-[#080B10]">
+      <div className="relative flex-1 min-h-[340px] overflow-hidden bg-[radial-gradient(ellipse_at_center,_#0D1524_0%,_#070A10_72%)]">
         <svg
-          viewBox="0 0 1000 620"
+          viewBox="0 -38 1000 715"
           className="w-full h-full select-none"
           preserveAspectRatio="xMidYMid meet"
           role="img"
@@ -193,40 +189,49 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
               <path
                 d="M 40 0 L 0 0 0 40"
                 fill="none"
-                stroke="#151C28"
+                stroke="#182234"
+                strokeOpacity="0.65"
                 strokeWidth="0.75"
               />
             </pattern>
             <radialGradient id="flood-glow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.28" />
-              <stop offset="70%" stopColor="#0284C7" stopOpacity="0.10" />
+              <stop offset="0%" stopColor="#0EA5E9" stopOpacity="0.26" />
+              <stop offset="70%" stopColor="#0284C7" stopOpacity="0.09" />
               <stop offset="100%" stopColor="#0284C7" stopOpacity="0" />
             </radialGradient>
+            <filter id="route-glow" x="-20%" y="-20%" width="140%" height="140%">
+              <feGaussianBlur stdDeviation="2.5" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
           </defs>
 
           {/* Tactical Grid Canvas */}
-          <rect width="1000" height="620" fill="url(#vesper-grid)" />
+          <rect x="0" y="-38" width="1000" height="715" fill="url(#vesper-grid)" />
 
           {/* Stylized Vesper River along western-southern basin */}
           <path
             d="M 75,0 C 120,90 85,180 70,295 C 55,405 115,495 180,555 C 235,605 290,620 355,620"
             fill="none"
-            stroke="#0C253A"
-            strokeWidth="36"
+            stroke="#0A2237"
+            strokeWidth="38"
             strokeLinecap="round"
           />
           <path
             d="M 75,0 C 120,90 85,180 70,295 C 55,405 115,495 180,555 C 235,605 290,620 355,620"
             fill="none"
-            stroke="#0E3A5C"
-            strokeWidth="2"
+            stroke="#12456B"
+            strokeOpacity="0.75"
+            strokeWidth="1.5"
             strokeDasharray="6 6"
           />
           <text
             x="44"
             y="435"
-            fill="#1E4E73"
-            fontSize="10"
+            fill="#285F8A"
+            fontSize="9.5"
             fontFamily="IBM Plex Mono, monospace"
             letterSpacing="2"
             transform="rotate(-76 44 435)"
@@ -247,8 +252,8 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                     cy={d.y}
                     r={radius * 0.85}
                     fill="none"
-                    stroke="#0284C7"
-                    strokeOpacity="0.35"
+                    stroke="#38BDF8"
+                    strokeOpacity="0.3"
                     strokeWidth="1"
                     strokeDasharray="4 4"
                   />
@@ -267,7 +272,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
             const mx = (from.x + to.x) / 2;
             const my = (from.y + to.y) / 2;
 
-            let stroke = '#253044';
+            let stroke = '#253247';
             let strokeWidth = 2;
             let dashArray: string | undefined;
 
@@ -284,7 +289,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
               strokeWidth = 2.5;
               dashArray = '5 3';
             } else if (isActivePath) {
-              stroke = '#06B6D4';
+              stroke = '#22D3EE';
               strokeWidth = 3;
               dashArray = '8 4';
             }
@@ -299,14 +304,13 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                 onClick={() => onSelect({ kind: 'route', id: route.id })}
                 className="cursor-pointer"
               >
-                {/* Wider invisible click hit area */}
                 <line
                   x1={from.x}
                   y1={from.y}
                   x2={to.x}
                   y2={to.y}
                   stroke="transparent"
-                  strokeWidth="14"
+                  strokeWidth="16"
                 />
                 <line
                   x1={from.x}
@@ -316,26 +320,28 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                   stroke={stroke}
                   strokeWidth={strokeWidth}
                   strokeDasharray={dashArray}
-                  strokeOpacity={route.status === 'clear' && !isActivePath ? 0.7 : 0.95}
+                  strokeLinecap="round"
+                  strokeOpacity={route.status === 'clear' && !isActivePath ? 0.65 : 0.95}
+                  filter={isActivePath ? 'url(#route-glow)' : undefined}
                 />
 
-                {/* Route label / status marker at midpoint */}
+                {/* Route label marker */}
                 <g transform={`translate(${mx}, ${my})`}>
                   <rect
-                    x="-17"
-                    y="-9"
-                    width="34"
-                    height="18"
-                    rx="2"
-                    fill="#0B0F17"
+                    x="-19"
+                    y="-9.5"
+                    width="38"
+                    height="19"
+                    rx="4"
+                    fill="#0B1019"
                     stroke={
                       route.status === 'blocked'
                         ? '#EF4444'
                         : route.status === 'uncertain'
                           ? '#F59E0B'
                           : isSelected
-                            ? '#06B6D4'
-                            : '#1F2937'
+                            ? '#22D3EE'
+                            : '#243044'
                     }
                     strokeWidth="1"
                   />
@@ -343,7 +349,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                     x="0"
                     y="3.5"
                     textAnchor="middle"
-                    fontSize="9.5"
+                    fontSize="9"
                     fontFamily="IBM Plex Mono, monospace"
                     fontWeight="500"
                     fill={
@@ -357,7 +363,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                     }
                   >
                     {route.status === 'blocked'
-                      ? `✖ ${route.label.split(' ')[0]}`
+                      ? `× ${route.label.split(' ')[0]}`
                       : route.status === 'uncertain'
                         ? `? ${route.label.split(' ')[0]}`
                         : route.label.split(' ')[0]}
@@ -372,11 +378,14 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
             const isSelected = selected?.kind === 'district' && selected.id === dist.id;
             const distIncidents = incidentsByDistrict[dist.id] ?? [];
             const activeInc = distIncidents.find(
-              (i) => i.status === 'active' || i.status === 'in_progress' || i.status === 'completed_unverified'
+              (i) =>
+                i.status === 'active' ||
+                i.status === 'in_progress' ||
+                i.status === 'completed_unverified'
             );
             const allDone =
               distIncidents.length > 0 && distIncidents.every((i) => i.status === 'verified');
-            const borderColor = isSelected ? '#06B6D4' : getDistrictBorderColor(dist);
+            const borderColor = isSelected ? '#22D3EE' : getDistrictBorderColor(dist);
 
             return (
               <g
@@ -387,32 +396,33 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
               >
                 {/* Node tactical container */}
                 <rect
-                  x="-54"
-                  y="-28"
-                  width="108"
-                  height="56"
-                  rx="3"
-                  fill={isSelected ? '#142030' : '#101520'}
+                  x="-58"
+                  y="-30"
+                  width="116"
+                  height="60"
+                  rx="8"
+                  fill={isSelected ? '#132238' : '#0E1522'}
                   stroke={borderColor}
                   strokeWidth={isSelected ? 2 : 1.25}
                 />
 
-                {/* Top code & infrastructure health */}
+                {/* Top code & telemetry metric */}
                 <text
-                  x="-46"
-                  y="-12"
-                  fontSize="9"
+                  x="-48"
+                  y="-13"
+                  fontSize="8.5"
                   fontFamily="IBM Plex Mono, monospace"
                   fill="#64748B"
                 >
                   {dist.code}
                 </text>
                 <text
-                  x="46"
-                  y="-12"
+                  x="48"
+                  y="-13"
                   textAnchor="end"
-                  fontSize="9"
+                  fontSize="8.5"
                   fontFamily="IBM Plex Mono, monospace"
+                  fontWeight="500"
                   fill={
                     dist.backupPowerPct !== undefined
                       ? dist.backupPowerPct <= 25
@@ -439,26 +449,26 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                   textAnchor="middle"
                   fontSize="11"
                   fontWeight="600"
-                  fill="#F1F5F9"
+                  fill="#F8FAFC"
                 >
                   {dist.name.length > 15 ? dist.name.slice(0, 14) + '…' : dist.name}
                 </text>
 
                 {/* Health bar track */}
-                <rect x="-46" y="14" width="92" height="4" rx="1" fill="#1E2534" />
+                <rect x="-48" y="15" width="96" height="4" rx="2" fill="#1A2334" />
                 <rect
-                  x="-46"
-                  y="14"
+                  x="-48"
+                  y="15"
                   width={Math.max(
                     4,
-                    (92 *
+                    (96 *
                       (dist.backupPowerPct !== undefined
                         ? dist.backupPowerPct
                         : dist.infrastructureHealth)) /
                       100
                   )}
                   height="4"
-                  rx="1"
+                  rx="2"
                   fill={
                     dist.backupPowerPct !== undefined
                       ? dist.backupPowerPct <= 25
@@ -469,15 +479,15 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                       : dist.infrastructureHealth >= 80
                         ? '#10B981'
                         : dist.infrastructureHealth >= 55
-                          ? '#06B6D4'
+                          ? '#22D3EE'
                           : '#F59E0B'
                   }
                 />
 
-                {/* Active Incident Diamond Marker (Clickable) */}
+                {/* Active Incident Diamond Marker */}
                 {activeInc && (
                   <g
-                    transform="translate(46, -26)"
+                    transform="translate(50, -28)"
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelect({ kind: 'incident', id: activeInc.id });
@@ -492,7 +502,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                             ? '#0891B2'
                             : '#D97706'
                       }
-                      stroke="#090B10"
+                      stroke="#070A10"
                       strokeWidth="1.5"
                     />
                     <text
@@ -510,8 +520,8 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
 
                 {/* Verified Objective Check Marker */}
                 {!activeInc && allDone && (
-                  <g transform="translate(46, -26)">
-                    <circle r="9" fill="#059669" stroke="#090B10" strokeWidth="1.5" />
+                  <g transform="translate(50, -28)">
+                    <circle r="9.5" fill="#059669" stroke="#070A10" strokeWidth="1.5" />
                     <text
                       x="0"
                       y="3.5"
@@ -528,7 +538,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
             );
           })}
 
-          {/* Operational Units Layer (Smoothly Interpolated) */}
+          {/* Operational Units Layer */}
           {unitPositions.map(({ unit, pos }) => {
             const isSelected = selected?.kind === 'unit' && selected.id === unit.id;
             const color = getUnitColor(unit.type, unit.status);
@@ -541,26 +551,23 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                 onClick={() => onSelect({ kind: 'unit', id: unit.id })}
                 className="cursor-pointer transition-transform duration-300"
               >
-                {/* Selection reticle */}
                 {isSelected && (
                   <circle
-                    r="18"
+                    r="19"
                     fill="none"
-                    stroke="#06B6D4"
+                    stroke="#22D3EE"
                     strokeWidth="1.5"
                     strokeDasharray="3 2"
                   />
                 )}
 
-                {/* Unit body */}
                 <circle
-                  r="12"
-                  fill="#0D1119"
+                  r="12.5"
+                  fill="#0B111C"
                   stroke={color}
                   strokeWidth={unit.status === 'en_route' || unit.status === 'operating' ? 2.5 : 1.75}
                 />
 
-                {/* Unit Type Glyph Letter */}
                 <text
                   x="0"
                   y="3.5"
@@ -571,7 +578,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                   fill={color}
                 >
                   {unit.status === 'disabled'
-                    ? '✖'
+                    ? '×'
                     : unit.type === 'rescue'
                       ? 'R'
                       : unit.type === 'medical'
@@ -583,21 +590,20 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                             : 'A'}
                 </text>
 
-                {/* Callsign & Fuel Tag */}
                 <rect
-                  x="-28"
-                  y="14"
-                  width="56"
-                  height="13"
-                  rx="2"
-                  fill="#090C12"
-                  fillOpacity="0.92"
-                  stroke="#1E2534"
+                  x="-30"
+                  y="15"
+                  width="60"
+                  height="14"
+                  rx="4"
+                  fill="#090D15"
+                  fillOpacity="0.94"
+                  stroke="#222E42"
                   strokeWidth="0.75"
                 />
                 <text
                   x="0"
-                  y="23"
+                  y="24.5"
                   textAnchor="middle"
                   fontSize="8"
                   fontFamily="IBM Plex Mono, monospace"
@@ -610,32 +616,33 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
           })}
         </svg>
 
-        {/* Compact Map Legend Overlay (Top-Left) */}
-        <div className="absolute top-3 left-3 flex flex-wrap items-center gap-3 px-3 py-1.5 bg-[#0D1119]/90 border border-[#1E2534] text-[11px] font-mono text-slate-300 pointer-events-none">
+        {/* Floating Map Legend Overlay (Top-Left) */}
+        <div className="absolute top-2.5 left-3 flex flex-wrap items-center gap-3 px-3 py-1.5 rounded-lg bg-[#0B0F18]/85 backdrop-blur-md border border-white/[0.08] shadow-lg text-[11px] text-slate-300 pointer-events-none">
           <span className="flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-cyan-400 inline-block" /> Active Path
+            <span className="w-3 h-0.5 rounded-full bg-cyan-400 inline-block" /> Active Path
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-red-500 inline-block" /> Blocked
+            <span className="w-3 h-0.5 rounded-full bg-red-500 inline-block" /> Blocked
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-3 h-0.5 bg-amber-400 inline-block" /> Conflicting Intel
+            <span className="w-3 h-0.5 rounded-full bg-amber-400 inline-block" /> Conflicting Intel
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 bg-sky-500/30 border border-sky-400/60 inline-block" /> Flood Zone
+            <span className="w-2.5 h-2.5 rounded-sm bg-sky-500/30 border border-sky-400/60 inline-block" /> Flood Zone
           </span>
         </div>
 
-        {/* Quick Unit Strip Overlay (Top-Right) for fast selection */}
-        <div className="absolute top-3 right-3 flex flex-col gap-1 bg-[#0D1119]/92 border border-[#1E2534] p-2 text-[11px] font-mono">
+        {/* Floating Fleet Roster Strip (Bottom-Center, unobstructed) */}
+        <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 max-w-[calc(100%-24px)] flex items-center gap-1 overflow-x-auto bg-[#0B0F18]/90 backdrop-blur-md border border-white/[0.08] rounded-lg shadow-lg p-1 text-[11px] font-mono">
           {units.map((u) => {
             const isSel = selected?.kind === 'unit' && selected.id === u.id;
             return (
               <button
                 key={u.id}
+                type="button"
                 onClick={() => onSelect({ kind: 'unit', id: u.id })}
-                className={`flex items-center justify-between gap-3 px-2 py-0.5 text-left transition-colors cursor-pointer ${
-                  isSel ? 'bg-cyan-500/20 text-cyan-200' : 'hover:bg-[#171E2C] text-slate-300'
+                className={`flex items-center gap-2 px-2.5 py-1 rounded-md text-left transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isSel ? 'bg-cyan-400/15 text-cyan-200' : 'hover:bg-white/[0.06] text-slate-300'
                 }`}
               >
                 <span className="font-semibold">{u.callsign}</span>
@@ -648,7 +655,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
                         : 'text-slate-500'
                   }
                 >
-                  {u.status.toUpperCase()}
+                  {u.status.replace(/_/g, ' ')}
                 </span>
               </button>
             );
@@ -656,7 +663,7 @@ export const CityMap: React.FC<CityMapProps> = ({ state, selected, onSelect }) =
         </div>
       </div>
 
-      {/* Contextual Entity Inspector Bar (Shown when clicking a District, Unit, Incident, or Route) */}
+      {/* Contextual Entity Inspector Bar */}
       {selected && (
         <EntityInspectorBar state={state} selected={selected} onClose={() => onSelect(null)} />
       )}
@@ -675,13 +682,15 @@ const EntityInspectorBar: React.FC<{
     const loc = state.districts[unit.currentDistrictId]?.name ?? unit.currentDistrictId;
     const assignedInc = unit.assignedIncidentId ? state.incidents[unit.assignedIncidentId] : null;
     return (
-      <div className="px-4 py-2.5 bg-[#0F141F] border-t border-[#222B3D] text-xs shrink-0">
-        <div className="flex items-center justify-between gap-4 mb-1.5">
+      <div className="px-4 py-3 bg-[#0E131F] border-t border-white/[0.08] text-xs shrink-0">
+        <div className="flex items-center justify-between gap-4 mb-2">
           <div className="flex items-center gap-2.5">
-            <Compass className="w-3.5 h-3.5 text-cyan-400" />
+            <Compass className="w-4 h-4 text-cyan-400 shrink-0" />
             <span className="font-semibold text-white">{unit.name}</span>
-            <span className="font-mono text-slate-400">{unit.callsign} · {unit.type.toUpperCase()}</span>
-            <span className="text-slate-600">·</span>
+            <span className="font-mono text-slate-400">
+              {unit.callsign} · {unit.type}
+            </span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
             <span
               className={`font-mono font-semibold ${
                 unit.status === 'disabled'
@@ -691,25 +700,39 @@ const EntityInspectorBar: React.FC<{
                     : 'text-slate-300'
               }`}
             >
-              {unit.status.toUpperCase()}
+              {unit.status.replace(/_/g, ' ')}
             </span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white cursor-pointer" aria-label="Close inspector">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            aria-label="Close inspector"
+          >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono text-[11px] tabular-nums text-slate-300">
-          <div><span className="text-slate-500">LOC:</span> {loc}</div>
           <div>
-            <span className="text-slate-500">{unit.type === 'recon' ? 'BATT:' : 'FUEL:'}</span>{' '}
-            {unit.type === 'recon' ? `${unit.battery}/${unit.maxBattery}` : `${unit.fuel}/${unit.maxFuel}`}
+            <span className="text-slate-500">Location:</span> {loc}
           </div>
           <div>
-            <span className="text-slate-500">CAP:</span>{' '}
+            <span className="text-slate-500">{unit.type === 'recon' ? 'Battery:' : 'Fuel:'}</span>{' '}
+            {unit.type === 'recon'
+              ? `${unit.battery}/${unit.maxBattery}`
+              : `${unit.fuel}/${unit.maxFuel}`}
+          </div>
+          <div>
+            <span className="text-slate-500">Capacity:</span>{' '}
             {unit.type === 'engineering' ? `${unit.repairCapacity} eng` : `${unit.capacity} units`}
           </div>
-          <div><span className="text-slate-500">ETA:</span> {unit.etaTicks > 0 ? `${unit.etaTicks * 2}m` : 'On Station'}</div>
-          <div className="truncate"><span className="text-slate-500">TASK:</span> {assignedInc?.title ?? 'Standby'}</div>
+          <div>
+            <span className="text-slate-500">ETA:</span>{' '}
+            {unit.etaTicks > 0 ? `${unit.etaTicks * 2}m` : 'On Station'}
+          </div>
+          <div className="truncate">
+            <span className="text-slate-500">Task:</span> {assignedInc?.title ?? 'Standby'}
+          </div>
         </div>
         {unit.recentActions[0] && (
           <div className="mt-1.5 text-[11px] text-slate-400 truncate">
@@ -726,25 +749,43 @@ const EntityInspectorBar: React.FC<{
     const dist = state.districts[inc.districtId];
     const unit = inc.assignedUnitId ? state.units[inc.assignedUnitId] : null;
     return (
-      <div className="px-4 py-2.5 bg-[#0F141F] border-t border-[#222B3D] text-xs shrink-0">
+      <div className="px-4 py-3 bg-[#0E131F] border-t border-white/[0.08] text-xs shrink-0">
         <div className="flex items-center justify-between gap-4 mb-1.5">
           <div className="flex items-center gap-2">
-            <ShieldAlert className="w-3.5 h-3.5 text-red-400" />
+            <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
             <span className="font-semibold text-white">{inc.title}</span>
-            <span className="font-mono text-slate-400">· {dist?.name} · SEV {inc.severity}/100</span>
-            <span className="font-mono text-cyan-400">· {inc.status.toUpperCase()}</span>
+            <span className="font-mono text-slate-400">
+              · {dist?.name} · Severity {inc.severity}/100
+            </span>
+            <span className="font-mono text-cyan-400">· {inc.status.replace(/_/g, ' ')}</span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white cursor-pointer" aria-label="Close inspector">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            aria-label="Close inspector"
+          >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
-        <p className="text-slate-300 text-[11px] mb-1.5">{inc.description}</p>
+        <p className="text-slate-300 text-[11px] mb-2">{inc.description}</p>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono text-[11px] tabular-nums text-slate-300">
-          <div><span className="text-slate-500">CIVILIANS:</span> {inc.civiliansProtected}/{inc.affectedCivilians}</div>
-          <div><span className="text-slate-500">PRIORITY:</span> {inc.priorityScore}/100</div>
-          <div><span className="text-slate-500">TIME SENS:</span> {inc.timeSensitivity}/100</div>
-          <div><span className="text-slate-500">UNIT:</span> {unit?.name ?? 'Unassigned'}</div>
-          <div><span className="text-slate-500">WORK LEFT:</span> {inc.workRemaining}/{inc.workTotal}</div>
+          <div>
+            <span className="text-slate-500">Civilians:</span> {inc.civiliansProtected}/
+            {inc.affectedCivilians}
+          </div>
+          <div>
+            <span className="text-slate-500">Priority:</span> {inc.priorityScore}/100
+          </div>
+          <div>
+            <span className="text-slate-500">Urgency:</span> {inc.timeSensitivity}/100
+          </div>
+          <div>
+            <span className="text-slate-500">Unit:</span> {unit?.name ?? 'Unassigned'}
+          </div>
+          <div>
+            <span className="text-slate-500">Remaining:</span> {inc.workRemaining}/{inc.workTotal}
+          </div>
         </div>
       </div>
     );
@@ -769,66 +810,83 @@ const EntityInspectorBar: React.FC<{
                   ? Factory
                   : Home;
     return (
-      <div className="px-4 py-2.5 bg-[#0F141F] border-t border-[#222B3D] text-xs shrink-0">
+      <div className="px-4 py-3 bg-[#0E131F] border-t border-white/[0.08] text-xs shrink-0">
         <div className="flex items-center justify-between gap-4 mb-1.5">
           <div className="flex items-center gap-2">
-            <Icon className="w-3.5 h-3.5 text-cyan-400" />
+            <Icon className="w-4 h-4 text-cyan-400 shrink-0" />
             <span className="font-semibold text-white">{dist.name}</span>
-            <span className="font-mono text-slate-400">{dist.code} · POP {dist.population.toLocaleString()} ({dist.populationTier})</span>
-            <span className="font-mono text-amber-400">· RISK {dist.riskLevel.toUpperCase()}</span>
+            <span className="font-mono text-slate-400">
+              {dist.code} · Pop {dist.population.toLocaleString()} ({dist.populationTier})
+            </span>
+            <span className="font-mono text-amber-400">· Risk {dist.riskLevel}</span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white cursor-pointer" aria-label="Close inspector">
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+            aria-label="Close inspector"
+          >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-3 font-mono text-[11px] tabular-nums text-slate-300">
-          <div><span className="text-slate-500">INFRA:</span> {dist.infrastructureHealth}%</div>
-          <div><span className="text-slate-500">FLOOD:</span> {dist.floodLevel}%</div>
-          <div><span className="text-slate-500">COMMS:</span> {dist.commsIntegrity}%</div>
           <div>
-            <span className="text-slate-500">INTEL:</span>{' '}
-            {dist.intelVerified ? 'VERIFIED' : 'UNVERIFIED'}
+            <span className="text-slate-500">Infra:</span> {dist.infrastructureHealth}%
           </div>
           <div>
-            <span className="text-slate-500">INCIDENTS:</span> {distIncs.length}
+            <span className="text-slate-500">Flood:</span> {dist.floodLevel}%
+          </div>
+          <div>
+            <span className="text-slate-500">Comms:</span> {dist.commsIntegrity}%
+          </div>
+          <div>
+            <span className="text-slate-500">Intel:</span>{' '}
+            {dist.intelVerified ? 'Verified' : 'Unverified'}
+          </div>
+          <div>
+            <span className="text-slate-500">Incidents:</span> {distIncs.length}
           </div>
         </div>
-        <div className="mt-1 text-[11px] text-slate-400">{dist.notes}</div>
+        <div className="mt-1.5 text-[11px] text-slate-400">{dist.notes}</div>
       </div>
     );
   }
 
-  // Route inspector
   const route = state.routes[selected.id];
   if (!route) return null;
   return (
-    <div className="px-4 py-2.5 bg-[#0F141F] border-t border-[#222B3D] text-xs shrink-0">
-      <div className="flex items-center justify-between gap-4 mb-1">
+    <div className="px-4 py-3 bg-[#0E131F] border-t border-white/[0.08] text-xs shrink-0">
+      <div className="flex items-center justify-between gap-4 mb-1.5">
         <div className="flex items-center gap-2">
           {route.status === 'clear' ? (
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           ) : route.status === 'uncertain' ? (
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
           ) : (
-            <Activity className="w-3.5 h-3.5 text-red-400" />
+            <Activity className="w-4 h-4 text-red-400 shrink-0" />
           )}
           <span className="font-semibold text-white">{route.label}</span>
           <span className="font-mono text-slate-400">
             {state.districts[route.from]?.name} ↔ {state.districts[route.to]?.name}
           </span>
-          <span className="font-mono text-amber-400">· {route.status.toUpperCase()}</span>
+          <span className="font-mono text-amber-400">· {route.status}</span>
         </div>
-        <button onClick={onClose} className="text-slate-400 hover:text-white cursor-pointer" aria-label="Close inspector">
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+          aria-label="Close inspector"
+        >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
       <div className="flex flex-wrap gap-4 font-mono text-[11px] tabular-nums text-slate-300">
-        <span>DIST: {route.distance} km</span>
-        <span>FUEL: {route.fuelCost}</span>
-        <span>INTEL: {route.intelConfidence.toUpperCase()}</span>
-        {route.blockedReason && <span className="text-red-400">CAUSE: {route.blockedReason}</span>}
+        <span>Distance: {route.distance} km</span>
+        <span>Fuel Cost: {route.fuelCost}</span>
+        <span>Intel: {route.intelConfidence}</span>
+        {route.blockedReason && <span className="text-red-400">Cause: {route.blockedReason}</span>}
         {route.conflictReports && (
-          <span className="text-amber-300">CONFLICT: {route.conflictReports.join(' vs. ')}</span>
+          <span className="text-amber-300">Conflict: {route.conflictReports.join(' vs. ')}</span>
         )}
       </div>
     </div>

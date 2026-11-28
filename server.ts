@@ -65,6 +65,10 @@ export function createCommandApp() {
     next();
   });
   app.use(express.json({ limit: '100kb' }));
+  app.use('/api/auth', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
 
   // --- PUBLIC HEALTH ENDPOINT ---
   app.get('/health', (_req, res) => {
@@ -481,19 +485,25 @@ export function createCommandApp() {
     seed: z.number().int().min(1).max(2147483647).optional(),
     difficulty: difficultyEnum.optional(),
   });
+  function requireKillSwitchInactive(res: Response): boolean {
+    if (missionController.getState().killSwitch.active) {
+      res.status(403).json({
+        error:
+          'Emergency Kill Switch is engaged. Authorized Human Reset is required before executing mission actions.',
+        code: 'KILL_SWITCH_AUTH_REQUIRED',
+      });
+      return false;
+    }
+    return true;
+  }
+
   app.post('/api/mission/start', (req, res) => {
     const parsed = startSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid start parameters' });
       return;
     }
-    if (missionController.getState().killSwitch.active) {
-      res.status(403).json({
-        error: 'Emergency Kill Switch is engaged. Authorized Human Reset is required before starting.',
-        code: 'KILL_SWITCH_AUTH_REQUIRED',
-      });
-      return;
-    }
+    if (!requireKillSwitchInactive(res)) return;
     const state = missionController.start(parsed.data.scenarioId, {
       seed: parsed.data.seed,
       difficulty: parsed.data.difficulty,
@@ -502,14 +512,17 @@ export function createCommandApp() {
   });
 
   app.post('/api/mission/pause', (_req, res) => {
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.pause());
   });
 
   app.post('/api/mission/resume', (_req, res) => {
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.resume());
   });
 
   app.post('/api/mission/skip-event', async (_req, res) => {
+    if (!requireKillSwitchInactive(res)) return;
     const state = await missionController.skipToNextEvent();
     res.json(state);
   });
@@ -690,7 +703,21 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Mode must be autonomous, command, or crisis' });
       return;
     }
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.setMode(parsed.data.mode));
+  });
+
+  const aiModeSchema = z.object({
+    enabled: z.boolean(),
+  });
+  app.post('/api/mission/ai-mode', (req, res) => {
+    const parsed = aiModeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'enabled boolean required' });
+      return;
+    }
+    if (!requireKillSwitchInactive(res)) return;
+    res.json(missionController.setAIEnabled(parsed.data.enabled));
   });
 
   const approvalGateSchema = z.object({
@@ -702,6 +729,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'enabled boolean required' });
       return;
     }
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.setHighRiskApprovalGate(parsed.data.enabled));
   });
 
@@ -714,6 +742,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Directive text must be 2-240 characters' });
       return;
     }
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.issueDirective(parsed.data.text));
   });
 
@@ -726,6 +755,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Invalid directiveId' });
       return;
     }
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.toggleDirective(parsed.data.directiveId));
   });
 
@@ -752,6 +782,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Invalid disruption event type' });
       return;
     }
+    if (!requireKillSwitchInactive(res)) return;
     const result = missionController.injectEvent(parsed.data.type);
     res.json(result);
   });
@@ -766,6 +797,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Invalid chaos configuration' });
       return;
     }
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.configureChaos(parsed.data.enabled, parsed.data.intervalTicks));
   });
 
@@ -779,6 +811,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Invalid approval decision' });
       return;
     }
+    if (!requireKillSwitchInactive(res)) return;
     res.json(missionController.resolveApproval(parsed.data.approvalId, parsed.data.approved));
   });
 
@@ -801,6 +834,7 @@ export function createCommandApp() {
     baseSeed: z.number().int().min(1).max(2147483647).default(202601),
     difficulty: difficultyEnum.default('standard'),
     allowAI: z.boolean().optional(),
+    comparisonMode: z.enum(['operator_vs_baseline', 'ai_vs_deterministic']).optional(),
   });
 
   app.post('/api/benchmark/run', (req, res) => {
@@ -816,6 +850,7 @@ export function createCommandApp() {
       baseSeed: parsed.data.baseSeed,
       difficulty: parsed.data.difficulty,
       allowAI: parsed.data.allowAI,
+      comparisonMode: parsed.data.comparisonMode,
     });
     res.json(status);
   });
@@ -841,6 +876,61 @@ export function createCommandApp() {
     res.json(missionController.cancelStressTest());
   });
 
+  // --- GUARANTEE /api/* NEVER FALLS THROUGH TO HTML SPA FALLBACK ---
+  app.use('/api', (_req, res) => {
+    res.status(404).json({
+      error: 'API endpoint not found.',
+      code: 'API_ROUTE_NOT_FOUND',
+    });
+  });
+
+  // --- GUARANTEE ALL API & JSON PARSER ERRORS RETURN STRUCTURED JSON (NEVER HTML STACK TRACES) ---
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const typedErr = err as { status?: number; statusCode?: number; type?: string };
+    if (typedErr?.type === 'entity.parse.failed') {
+      res.status(400).json({
+        error: 'Malformed JSON request body.',
+        code: 'INVALID_JSON',
+      });
+      return;
+    }
+    if (typedErr?.type === 'entity.too.large') {
+      res.status(413).json({
+        error: 'Request payload exceeds the maximum allowed size.',
+        code: 'PAYLOAD_TOO_LARGE',
+      });
+      return;
+    }
+    if (err instanceof AuthError) {
+      res.status(err.statusCode).json({ error: err.message, code: err.code });
+      return;
+    }
+    const isApi = req.path.startsWith('/api') || req.path === '/health';
+    if (isApi) {
+      const status =
+        typeof typedErr?.status === 'number' && typedErr.status >= 400 && typedErr.status < 600
+          ? typedErr.status
+          : typeof typedErr?.statusCode === 'number' &&
+              typedErr.statusCode >= 400 &&
+              typedErr.statusCode < 600
+            ? typedErr.statusCode
+            : 500;
+      res.status(status).json({
+        error:
+          status >= 500
+            ? 'Internal server error while processing API request.'
+            : 'Invalid API request.',
+        code: status >= 500 ? 'INTERNAL_SERVER_ERROR' : 'API_REQUEST_ERROR',
+      });
+      return;
+    }
+    next(err);
+  });
+
   return app;
 }
 
@@ -856,7 +946,14 @@ async function bootstrap() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api')) {
+        res.status(404).json({
+          error: 'API endpoint not found.',
+          code: 'API_ROUTE_NOT_FOUND',
+        });
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

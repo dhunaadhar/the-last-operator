@@ -32,7 +32,7 @@ export function selectToolForIncident(inc: Incident, unit: OperationalUnit): Too
   if (unit.type === 'recon') return 'inspect_with_recon';
   switch (inc.type) {
     case 'evacuation':
-      return 'evacuate_civilians';
+      return unit.type === 'rescue' ? 'evacuate_civilians' : 'dispatch_unit';
     case 'power_restoration':
     case 'comms_repair':
       return 'repair_infrastructure';
@@ -245,7 +245,7 @@ export function buildDeterministicPlan(
         routePath: path.districtPath,
         reason: `Conflicting intelligence on ${conflictingRoute.label}; deploying Aerial Recon Echo to verify route safety before committing ground units.`,
         priority: 97,
-        resourceCost: { battery: path.totalBatteryCost },
+        resourceCost: {},
         expectedOutcome: `Resolve conflicting telemetry on ${conflictingRoute.label}`,
         estimatedDuration: path.totalTicks + 1,
         dependencies: [],
@@ -349,11 +349,7 @@ export function buildDeterministicPlan(
         unitId: unit.id,
         districtId: inc.districtId,
         incidentId: inc.id,
-        resourceCost: {
-          ...inc.requiredResources,
-          fuel: unit.type === 'recon' ? 0 : path.totalFuelCost,
-          battery: unit.type === 'recon' ? path.totalBatteryCost : 0,
-        },
+        resourceCost: { ...inc.requiredResources },
         bypassApproval: true,
       });
       if (!check.allowed) continue;
@@ -401,10 +397,7 @@ export function buildDeterministicPlan(
             routePath: path.districtPath,
             reason: `Priority inversion: reallocating ${busyCandidate.name} from "${prevTitle}" to critical "${inc.title}" (priority ${inc.priorityScore}).`,
             priority: inc.priorityScore,
-            resourceCost: {
-              ...inc.requiredResources,
-              fuel: path.totalFuelCost,
-            },
+            resourceCost: { ...inc.requiredResources },
             expectedOutcome: `Reallocate ${busyCandidate.name} to stabilize ${state.districts[inc.districtId].name}`,
             estimatedDuration: path.totalTicks + inc.workRemaining,
             dependencies: inc.dependencies,
@@ -434,11 +427,7 @@ export function buildDeterministicPlan(
         routePath: bestPath.districtPath,
         reason: `Priority ${inc.priorityScore}/100 — ${bestUnit.name} routed via ${bestPath.edgeIds.map((e) => state.routes[e]?.label.split(' ')[0]).join('→') || 'on-site'} (ETA ${bestPath.totalTicks * 2}m).`,
         priority: inc.priorityScore,
-        resourceCost: {
-          ...inc.requiredResources,
-          fuel: bestUnit.type === 'recon' ? 0 : bestPath.totalFuelCost,
-          battery: bestUnit.type === 'recon' ? bestPath.totalBatteryCost : 0,
-        },
+        resourceCost: { ...inc.requiredResources },
         expectedOutcome: `Complete ${inc.title} at ${state.districts[inc.districtId].name}`,
         estimatedDuration: bestPath.totalTicks + inc.workRemaining,
         dependencies: inc.dependencies,
@@ -495,7 +484,7 @@ export function buildDeterministicPlan(
               deadlineTick: state.tick + 25,
               infrastructureCriticality: 85,
               requiredUnitTypes: ['engineering'],
-              requiredResources: { fuel: path.totalFuelCost, engineeringCapacity: 15 },
+              requiredResources: { fuel: 4, engineeringCapacity: 15 },
               status: 'active',
               assignedUnitId: null,
               workTotal: 3,
@@ -520,7 +509,7 @@ export function buildDeterministicPlan(
             routePath: path.districtPath,
             reason: `Dependency resolution: clearing ${blockedAdjacent.label} to unlock blocked access for ${inc.title}.`,
             priority: 90,
-            resourceCost: { fuel: path.totalFuelCost, engineeringCapacity: 15 },
+            resourceCost: { fuel: 4, engineeringCapacity: 15 },
             expectedOutcome: `Reopen ${blockedAdjacent.label}`,
             estimatedDuration: path.totalTicks + 3,
             dependencies: [],
@@ -858,8 +847,6 @@ export function buildHybridPlan(
       resourceCost: {
         ...(inc?.requiredResources ?? {}),
         ...prop.estimated_resource_cost,
-        fuel: unit.type === 'recon' ? 0 : path.totalFuelCost,
-        battery: unit.type === 'recon' ? path.totalBatteryCost : 0,
       },
       expectedOutcome: prop.expected_outcome,
       estimatedDuration: path.totalTicks + (inc?.workRemaining ?? 2),
@@ -1000,7 +987,7 @@ function attemptRejectionAdaptation(
           routePath: reconPath.districtPath,
           reason: `Adapted after gateway rejection (${rejectReason}): deploying Aerial Recon Echo to inspect ${uncertainRoute.label} before committing ground units.`,
           priority: 96,
-          resourceCost: { battery: reconPath.totalBatteryCost },
+          resourceCost: {},
           expectedOutcome: `Verify passability of ${uncertainRoute.label}`,
           estimatedDuration: reconPath.totalTicks + 1,
           dependencies: [],
@@ -1039,11 +1026,7 @@ function attemptRejectionAdaptation(
           unitId: unit.id,
           districtId: chk.resolvedDistrictId,
           incidentId: inc?.id,
-          resourceCost: {
-            ...(inc?.requiredResources ?? {}),
-            fuel: unit.type === 'recon' ? 0 : altPath.totalFuelCost,
-            battery: unit.type === 'recon' ? altPath.totalBatteryCost : 0,
-          },
+          resourceCost: { ...(inc?.requiredResources ?? {}) },
           avoidRouteIds: chk.preferredRouteId ? [chk.preferredRouteId] : undefined,
           bypassApproval: true,
         });
@@ -1061,11 +1044,7 @@ function attemptRejectionAdaptation(
             avoidRouteIds: chk.preferredRouteId ? [chk.preferredRouteId] : undefined,
             reason: `Adapted after gateway rejection: rerouted ${unit.name} via verified safe corridor ${altPath.edgeIds.map((e) => state.routes[e]?.label.split(' ')[0]).join('→')}.`,
             priority: Math.max(70, Math.round(inc?.priorityScore ?? 80)),
-            resourceCost: {
-              ...(inc?.requiredResources ?? {}),
-              fuel: unit.type === 'recon' ? 0 : altPath.totalFuelCost,
-              battery: unit.type === 'recon' ? altPath.totalBatteryCost : 0,
-            },
+            resourceCost: { ...(inc?.requiredResources ?? {}) },
             expectedOutcome: `Reach ${state.districts[chk.resolvedDistrictId]?.name} via safe detour`,
             estimatedDuration: altPath.totalTicks + (inc?.workRemaining ?? 2),
             dependencies: inc?.dependencies ?? [],
@@ -1100,11 +1079,7 @@ function attemptRejectionAdaptation(
         unitId: subUnit.id,
         districtId: inc.districtId,
         incidentId: inc.id,
-        resourceCost: {
-          ...inc.requiredResources,
-          fuel: subUnit.type === 'recon' ? 0 : path.totalFuelCost,
-          battery: subUnit.type === 'recon' ? path.totalBatteryCost : 0,
-        },
+        resourceCost: { ...inc.requiredResources },
         bypassApproval: true,
       });
       if (recheck.allowed) {
@@ -1120,11 +1095,7 @@ function attemptRejectionAdaptation(
           routePath: path.districtPath,
           reason: `Adapted after gateway rejection (${rejectReason}): substituted capable unit ${subUnit.name}.`,
           priority: Math.max(70, Math.round(inc.priorityScore)),
-          resourceCost: {
-            ...inc.requiredResources,
-            fuel: subUnit.type === 'recon' ? 0 : path.totalFuelCost,
-            battery: subUnit.type === 'recon' ? path.totalBatteryCost : 0,
-          },
+          resourceCost: { ...inc.requiredResources },
           expectedOutcome: `Complete ${inc.title} using substitute unit ${subUnit.name}`,
           estimatedDuration: path.totalTicks + inc.workRemaining,
           dependencies: inc.dependencies,

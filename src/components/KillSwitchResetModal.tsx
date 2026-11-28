@@ -51,13 +51,13 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="kill-switch-auth-title"
     >
-      <div className="w-full max-w-lg bg-[#0D1017] border border-red-800/80">
-        <div className="px-5 py-3.5 bg-red-950/70 border-b border-red-800/70 flex items-center justify-between gap-4">
+      <div className="w-full max-w-lg rounded-xl overflow-hidden bg-[#0C1018] border border-red-500/35 shadow-2xl shadow-black/70">
+        <div className="px-5 py-4 bg-red-950/60 border-b border-red-500/25 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5">
             <OctagonAlert className="w-4 h-4 text-red-400 shrink-0" />
             <h2 id="kill-switch-auth-title" className="text-sm font-semibold text-red-100">
@@ -68,19 +68,19 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="text-red-300 hover:text-white cursor-pointer p-1"
+            className="text-red-300/80 hover:text-white hover:bg-white/[0.06] rounded-md cursor-pointer p-1 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 sm:p-6 space-y-4">
           {mode === 'authorize' ? (
             <>
-              <div className="p-3 bg-[#090B10] border border-[#1E2534] text-xs space-y-1">
+              <div className="p-3.5 rounded-lg bg-[#080B12] border border-white/[0.07] text-xs space-y-1">
                 {isEngage ? (
                   <>
-                    <div className="text-slate-300 font-medium">
+                    <div className="text-slate-200 font-medium">
                       Confirm Emergency Stop Activation
                     </div>
                     <div className="text-slate-400 leading-relaxed">
@@ -92,7 +92,7 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                   <>
                     <div className="text-slate-400">
                       Emergency Kill Switch engaged at tick{' '}
-                      <span className="font-mono text-white">{activatedTick ?? 0}</span>
+                      <span className="font-mono text-white tabular-nums">{activatedTick ?? 0}</span>
                     </div>
                     <div className="text-red-200">
                       {killReason ?? 'Emergency Kill Switch engaged'}
@@ -102,13 +102,13 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
               </div>
 
               {notice && (
-                <div className="p-3 bg-emerald-950/50 border border-emerald-700/60 text-xs text-emerald-200">
+                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200">
                   {notice}
                 </div>
               )}
 
               {error && (
-                <div className="p-3 bg-red-950/70 border border-red-700/70 text-xs text-red-200">
+                <div className="p-3 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-200">
                   {error}
                 </div>
               )}
@@ -130,13 +130,13 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                       value={code}
                       onChange={(e) => setCode(e.target.value)}
                       placeholder="Enter authorization code"
-                      className="w-full px-3.5 py-2.5 pr-10 text-sm font-mono bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-red-500"
+                      className="w-full px-3.5 py-2.5 pr-10 text-sm font-mono rounded-lg bg-[#080B12] border border-white/[0.1] text-white placeholder:text-slate-500 focus:outline-none focus:border-red-400/70 focus:ring-2 focus:ring-red-500/20 transition-all"
                     />
                     <button
                       type="button"
                       onClick={() => setShowCode((prev) => !prev)}
                       aria-label={showCode ? 'Hide code' : 'Show code'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer p-1"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer p-1 rounded"
                     >
                       {showCode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
@@ -147,14 +147,14 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                   <button
                     type="button"
                     onClick={onClose}
-                    className="px-3.5 py-2 text-xs font-medium bg-[#141924] text-slate-300 border border-[#242C3D] hover:text-white transition-colors cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg text-xs font-medium bg-white/[0.04] text-slate-300 border border-white/[0.09] hover:text-white hover:bg-white/[0.07] transition-colors cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-red-600 text-white hover:bg-red-500 disabled:opacity-50 transition-colors cursor-pointer shadow-sm shadow-red-600/25"
                   >
                     <KeyRound className="w-3.5 h-3.5" />
                     {submitting
@@ -166,7 +166,7 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                 </div>
               </form>
 
-              <div className="pt-3 border-t border-[#1E2534] flex items-center justify-between gap-2 text-xs">
+              <div className="pt-3.5 border-t border-white/[0.07] flex items-center justify-between gap-2 text-xs">
                 <span className="text-slate-400">Forgot the Kill Switch authorization code?</span>
                 <button
                   type="button"
@@ -174,7 +174,7 @@ export const KillSwitchResetModal: React.FC<KillSwitchResetModalProps> = ({
                     setError(null);
                     setMode('recover');
                   }}
-                  className="text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer whitespace-nowrap"
+                  className="text-cyan-400 hover:text-cyan-300 font-medium cursor-pointer whitespace-nowrap transition-colors"
                 >
                   Recover via Email or Question
                 </button>
