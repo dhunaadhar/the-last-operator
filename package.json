@@ -1,7 +1,9 @@
 {
-  "name": "react-example",
+  "name": "the-last-operator",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.2.0",
+  "description": "Autonomous crisis-response simulation agent with hybrid Gemini AI strategic planning, deterministic policy gateway, Unknown Crisis mode, comparative benchmarking, and SHA-256 audit logging.",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

@@ -2,6 +2,8 @@
 
 All metrics in this report originate from **actual live executions** of `src/backend/benchmark/runner.ts` across **75 isolated Unknown Crisis seed pairs** (25 seeds per difficulty tier: `standard`, `severe`, `extreme`). Zero results are fabricated or cherry-picked; every tie and baseline win is reported transparently.
 
+> **Benchmark vs. Stress Suite Distinction**: This document reports **comparative mission performance** (THE LAST OPERATOR vs. a competent greedy baseline on identical solvable Unknown Crisis seeds). Adversarial failure-mode testing (impossible missions, mid-action Kill Switch halts, AI outages, hallucinated proposals, and depleted reserves) is tracked separately in the **24-Case Adversarial Robustness Stress Suite** inside [`TEST_REPORT.md`](./TEST_REPORT.md).
+
 ---
 
 ## 1. Methodology & Fairness Controls

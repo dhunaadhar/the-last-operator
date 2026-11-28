@@ -7,8 +7,9 @@ THE LAST OPERATOR is a full-stack TypeScript web application served from a singl
 ```
 ┌──────────────────────────────────────────────────────────────────────────┐
 │                         REACT TACTICAL COMMAND UI                        │
-│  LoginPage · CredentialRecoveryPanel · KillSwitchResetModal              │
-│  SecuritySettingsModal · HeaderBar · ControlSidebar · CityMap (SVG)      │
+│  LoginPage (First-Run Setup + Auth) · CredentialRecoveryPanel            │
+│  KillSwitchResetModal · SecuritySettingsModal · HeaderBar                │
+│  ControlSidebar · CityMap (SVG)                                          │
 │  OperationsPanel (Plan & AI · Decision Impact · Recovery · Score · Audit)│
 │  BenchmarkView (vs Baseline) · StressTestView (24 Edge Cases)            │
 └──────────────────────────┬──────────────────────────▲────────────────────┘
@@ -25,7 +26,7 @@ THE LAST OPERATOR is a full-stack TypeScript web application served from a singl
 │  - stateMachine.ts   │  - engine.ts          │    (18 edge cases + 6     │
 ├──────────────────────┴─ - graph.ts           │     seeded variations)    │
 │  AUTH, POLICY & AUDIT  └─────────────────────┴───────────────────────────┤
-│  - auth/authService.ts (scrypt auth, Kill Switch code, dual recovery)    │
+│  - auth/authService.ts (First-run setup, scrypt auth, Kill Switch code)  │
 │  - policy/guardrails.ts (Entity grounding + tool policy validation)      │
 │  - tools/gateway.ts (Controlled execution + readable audit formatter)    │
 │  - audit/hashChain.ts (SHA-256 tamper-evident ledger)                    │
@@ -56,10 +57,10 @@ In `src/backend/simulation/unknownCrisis.ts`, procedural crisis generation uses 
 ## 4. Operator Authorization, Kill Switch Code & Dual-Method Recovery
 
 `src/backend/auth/authService.ts` secures every operational route and both Emergency Kill Switch actions (engage & reset):
-- **Password & Code Storage**: Salted `scrypt` hashes persisted in `.data/operator-auth.json` (gitignored, zero plaintext secrets on disk), with `process.env` override support (`OPERATOR_LOGIN_ID`, `OPERATOR_PASSWORD`, `OPERATOR_KILL_SWITCH_CODE`, `OPERATOR_RECOVERY_EMAIL`, `OPERATOR_SEC_Q1..3`, `OPERATOR_SEC_A1..3`).
-- **Testing Defaults**: Login ID `alias`, Password `1234`, Kill Switch Authorization Code `1234` (required for both engaging `EMERGENCY STOP` and Authorized Human Reset), and Associated Recovery Email `harrypotterweasley41@gmail.com`. Security questions are operator-chosen from a selectable bank of 8 standard questions (or custom) inside **Security → Recovery & Questions** rather than pre-filled with unrequested trivia.
+- **Zero Hardcoded Credentials**: Credentials are provisioned via environment variables (`OPERATOR_LOGIN_ID`, `OPERATOR_PASSWORD`, `OPERATOR_KILL_SWITCH_CODE`, `OPERATOR_RECOVERY_EMAIL`) or one-time **First-Run Operator Setup** (`POST /api/auth/setup`), which locks permanently once claimed.
+- **Password & Code Storage**: Salted `scrypt` hashes persisted in `.data/operator-auth.json` (gitignored, mode `0600`, zero plaintext secrets on disk).
 - **In-Memory Bearer Auth + Authenticated SSE**: Session tokens (`Authorization: Bearer`) live exclusively in React memory (never `localStorage`/`sessionStorage`) and authenticate `/api/events` via a `fetch()` `ReadableStream` SSE client so no tokens ever appear in query strings.
-- **Dual Recovery Channels**: Both Login ID/Password and Kill Switch Authorization Code can be retrieved/reset via **Method 1 (Associated Email 6-digit OTP via `nodemailer` SMTP or testing preview)** or **Method 2 (choosing 1 configured Security Question at a time from a dropdown)**.
+- **Scoped Dual Recovery Channels**: Login recovery is available from the login screen; Kill Switch recovery requires an authenticated Bearer session (`401` if unauthenticated). In production, Email OTP recovery strictly requires SMTP configuration (`503 SMTP_NOT_CONFIGURED` if unset, never leaking raw OTPs). Security questions are operator-chosen from a selectable bank of 8 options (or custom) and verified one question at a time.
 
 ---
 
@@ -68,23 +69,25 @@ In `src/backend/simulation/unknownCrisis.ts`, procedural crisis generation uses 
 | Endpoint | Method | Auth | Purpose |
 | --- | --- | :---: | --- |
 | `/health` | `GET` | Public | Liveness check (`healthy`, `simulation`, `agent`, `auth`) |
-| `/api/auth/login` | `POST` | Public | Authenticate operator (`alias` / `1234` default) and issue Bearer token |
+| `/api/auth/status` | `GET` | Public | Report whether First-Run Setup is required and whether SMTP/email recovery is configured |
+| `/api/auth/setup` | `POST` | First-Run Only | One-time operator credential provisioning (locks permanently with `403` once configured) |
+| `/api/auth/login` | `POST` | Public | Authenticate operator credentials and issue in-memory Bearer token |
 | `/api/auth/recovery/options` | `GET` | Public | Masked recovery email, configured question prompts, and selectable question bank (no answers) |
-| `/api/auth/recovery/email/request` | `POST` | Public | Issue single-use hashed 6-digit OTP for `login` or `kill_switch` (sends real SMTP email if configured) |
-| `/api/auth/recovery/email/verify` | `POST` | Public | Verify email OTP, recover Login ID, and reset password or Kill Switch code |
-| `/api/auth/recovery/questions/verify` | `POST` | Public | Verify 1 chosen security question (`questionId` + `answer`), recover Login ID, and reset password or Kill Switch code |
+| `/api/auth/recovery/email/request` | `POST` | Public (`login`) / Bearer (`kill_switch`) | Issue single-use hashed 6-digit OTP via live SMTP (`503` in production if SMTP unset) |
+| `/api/auth/recovery/email/verify` | `POST` | Public (`login`) / Bearer (`kill_switch`) | Verify email OTP, recover Login ID, and reset password or Kill Switch code |
+| `/api/auth/recovery/questions/verify` | `POST` | Public (`login`) / Bearer (`kill_switch`) | Verify 1 chosen security question (`questionId` + `answer`), recover Login ID, and reset password or Kill Switch code |
 | `/api/auth/me` / `logout` | `GET`/`POST` | Bearer | Inspect active operator profile or revoke session |
-| `/api/auth/change-password` | `POST` | Bearer | Rotate Login Password after verifying previous password |
-| `/api/auth/change-kill-switch-code` | `POST` | Bearer | Rotate Kill Switch Authorization Code after verifying previous code |
-| `/api/auth/security-settings` | `POST` | Bearer | Update recovery email and/or 1–3 operator-chosen security questions (requires current password) |
+| `/api/auth/change-password` | `POST` | Bearer | Rotate Login Password after verifying previous password (rate-limited) |
+| `/api/auth/change-kill-switch-code` | `POST` | Bearer | Rotate Kill Switch Authorization Code after verifying previous code (rate-limited) |
+| `/api/auth/security-settings` | `POST` | Bearer | Update recovery email and/or 1–3 operator-chosen security questions (requires current password, rate-limited) |
 | `/api/state` | `GET` | Bearer | Authoritative `WorldState` snapshot |
 | `/api/events` | `GET` | Bearer | Authenticated real-time Server-Sent Events stream |
 | `/api/ai/status` | `GET` | Bearer | AI engine status & `aiInfluence` counters (never exposes keys) |
 | `/api/mission/start` | `POST` | Bearer | Start scenario (`operation_blackout`, `the_plan_collapses`, `unknown_crisis` + `seed`, `difficulty`); blocked (`403`) if Kill Switch active |
 | `/api/mission/pause` / `resume` | `POST` | Bearer | Pause or resume autonomous loop |
 | `/api/mission/skip-event` | `POST` | Bearer | Demo resilience: safely advance to next disruption tick |
-| `/api/mission/reset` | `POST` | Bearer | Reset mission; requires verified `authorizationCode` (`1234` default) when Kill Switch is active |
-| `/api/mission/emergency-stop` | `POST` | Bearer | Activate Emergency Kill Switch immediately; requires verified `authorizationCode` (`1234` default, code only) |
+| `/api/mission/reset` | `POST` | Bearer | Reset mission; requires verified Kill Switch `authorizationCode` when Kill Switch is active |
+| `/api/mission/emergency-stop` | `POST` | Bearer | Activate Emergency Kill Switch immediately; requires verified Kill Switch `authorizationCode` (code only) |
 | `/api/mission/speed` / `mode` | `POST` | Bearer | Adjust speed (`1x..8x`) or posture (`autonomous`, `command`, `crisis`) |
 | `/api/mission/approval-gate` / `approve` | `POST` | Bearer | Toggle or resolve human-in-the-loop high-risk approval |
 | `/api/mission/directive` / `directive/toggle` | `POST` | Bearer | Issue or toggle commander strategic directives |

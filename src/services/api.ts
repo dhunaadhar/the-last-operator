@@ -1,5 +1,6 @@
 import type {
   AuthSessionInfo,
+  AuthStatusResponse,
   BenchmarkReport,
   CrisisDifficulty,
   DisruptionType,
@@ -181,6 +182,21 @@ export function subscribeToMissionEvents(
 
 export const api = {
   // --- AUTHENTICATION & ACCOUNT SECURITY ---
+  getAuthStatus(): Promise<AuthStatusResponse> {
+    return getJson('/api/auth/status', false);
+  },
+
+  async claimInitialSetup(params: {
+    loginId: string;
+    password: string;
+    killSwitchCode: string;
+    recoveryEmail?: string;
+  }): Promise<AuthSessionInfo> {
+    const session = await postJson<AuthSessionInfo>('/api/auth/setup', params, false);
+    setAuthToken(session.token);
+    return session;
+  },
+
   async login(loginId: string, password: string): Promise<AuthSessionInfo> {
     const session = await postJson<AuthSessionInfo>(
       '/api/auth/login',
@@ -225,7 +241,7 @@ export const api = {
     return postJson('/api/auth/security-settings', params, true);
   },
 
-  // --- DUAL-METHOD CREDENTIAL RECOVERY (PUBLIC) ---
+  // --- DUAL-METHOD CREDENTIAL RECOVERY (LOGIN PUBLIC; KILL_SWITCH REQUIRES BEARER) ---
   getRecoveryOptions(): Promise<RecoveryOptionsResponse> {
     return getJson('/api/auth/recovery/options', false);
   },
@@ -234,7 +250,11 @@ export const api = {
     email: string,
     target: RecoveryTarget
   ): Promise<EmailRecoveryRequestResponse> {
-    return postJson('/api/auth/recovery/email/request', { email, target }, false);
+    return postJson(
+      '/api/auth/recovery/email/request',
+      { email, target },
+      target === 'kill_switch'
+    );
   },
 
   verifyEmailRecovery(params: {
@@ -244,7 +264,11 @@ export const api = {
     newSecret?: string;
     newLoginId?: string;
   }): Promise<RecoveryCompletionResponse> {
-    return postJson('/api/auth/recovery/email/verify', params, false);
+    return postJson(
+      '/api/auth/recovery/email/verify',
+      params,
+      params.target === 'kill_switch'
+    );
   },
 
   verifySecurityQuestionRecovery(params: {
@@ -254,7 +278,11 @@ export const api = {
     newSecret?: string;
     newLoginId?: string;
   }): Promise<RecoveryCompletionResponse> {
-    return postJson('/api/auth/recovery/questions/verify', params, false);
+    return postJson(
+      '/api/auth/recovery/questions/verify',
+      params,
+      params.target === 'kill_switch'
+    );
   },
 
   // --- MISSION CONTROL (PROTECTED) ---

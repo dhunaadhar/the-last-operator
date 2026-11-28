@@ -785,6 +785,13 @@ export interface OperatorProfile {
   killSwitchCodeUpdatedAt: string;
 }
 
+export interface AuthStatusResponse {
+  needsSetup: boolean;
+  authEnforced: boolean;
+  smtpConfigured: boolean;
+  emailRecoveryConfigured: boolean;
+}
+
 export interface AuthSessionInfo {
   token: string;
   expiresAt: string;
@@ -793,6 +800,7 @@ export interface AuthSessionInfo {
 
 export interface RecoveryOptionsResponse {
   maskedRecoveryEmail: string;
+  emailRecoveryConfigured: boolean;
   securityQuestions: SecurityQuestionPrompt[];
   securityQuestionsConfigured: boolean;
   questionBank: string[];

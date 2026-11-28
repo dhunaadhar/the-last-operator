@@ -56,6 +56,14 @@ function handleAuthError(res: Response, err: unknown) {
 
 export function createCommandApp() {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '100kb' }));
 
   // --- PUBLIC HEALTH ENDPOINT ---
@@ -68,7 +76,50 @@ export function createCommandApp() {
     });
   });
 
-  // --- PUBLIC AUTHENTICATION & DUAL-METHOD RECOVERY ENDPOINTS ---
+  // --- PUBLIC AUTH STATUS & ONE-TIME FIRST-RUN OPERATOR SETUP ---
+  app.get('/api/auth/status', (_req, res) => {
+    res.json(operatorAuthService.getAuthStatus());
+  });
+
+  const initialSetupSchema = z.object({
+    loginId: z.string().trim().min(2).max(64),
+    password: z.string().min(6).max(64),
+    killSwitchCode: z.string().trim().min(4).max(32),
+    recoveryEmail: z.string().trim().email().max(120).optional().or(z.literal('')),
+  });
+
+  app.post('/api/auth/setup', (req, res) => {
+    const parsed = initialSetupSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Provide a Login ID (2-64 chars), Password (6-64 chars), and Kill Switch Code (4-32 chars).',
+      });
+      return;
+    }
+    try {
+      const session = operatorAuthService.claimInitialSetup({
+        loginId: parsed.data.loginId,
+        password: parsed.data.password,
+        killSwitchCode: parsed.data.killSwitchCode,
+        recoveryEmail: parsed.data.recoveryEmail || undefined,
+      });
+      missionController.recordSecurityEvent({
+        eventType: 'OPERATOR_SETUP_CLAIMED',
+        observation: `Initial operator "${session.operator.loginId}" claimed Command Center credentials.`,
+        decision: 'Persist salted scrypt hashes and permanently lock first-run setup route',
+        action: 'operator_initial_setup',
+        target: session.operator.loginId,
+        actor: session.operator.loginId,
+        result: 'success',
+        verification: 'First-run credentials hashed and setup locked',
+      });
+      res.status(201).json(session);
+    } catch (err) {
+      handleAuthError(res, err);
+    }
+  });
+
+  // --- PUBLIC AUTHENTICATION & LOGIN RECOVERY ENDPOINTS ---
   const loginSchema = z.object({
     loginId: z.string().trim().min(1).max(64),
     password: z.string().min(1).max(64),
@@ -123,12 +174,31 @@ export function createCommandApp() {
     target: recoveryTargetEnum,
   });
 
+  function assertKillSwitchRecoveryAuthorized(
+    req: Request,
+    res: Response,
+    target: 'login' | 'kill_switch'
+  ): boolean {
+    if (target !== 'kill_switch') return true;
+    const token = extractBearerToken(req);
+    const operator = operatorAuthService.authenticateToken(token);
+    if (!operator) {
+      res.status(401).json({
+        error: 'Operator sign-in is required before recovering the Kill Switch authorization code.',
+        code: 'UNAUTHORIZED',
+      });
+      return false;
+    }
+    return true;
+  }
+
   app.post('/api/auth/recovery/email/request', async (req, res) => {
     const parsed = emailRecoveryRequestSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       res.status(400).json({ error: 'Valid recovery email and target are required.' });
       return;
     }
+    if (!assertKillSwitchRecoveryAuthorized(req, res, parsed.data.target)) return;
     try {
       const response = await operatorAuthService.requestEmailRecovery(
         parsed.data.email,
@@ -165,6 +235,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Valid verification code and recovery details are required.' });
       return;
     }
+    if (!assertKillSwitchRecoveryAuthorized(req, res, parsed.data.target)) return;
     try {
       const result = operatorAuthService.verifyEmailRecovery(
         parsed.data,
@@ -200,6 +271,7 @@ export function createCommandApp() {
       res.status(400).json({ error: 'Please select a security question and provide your answer.' });
       return;
     }
+    if (!assertKillSwitchRecoveryAuthorized(req, res, parsed.data.target)) return;
     try {
       const result = operatorAuthService.verifySecurityQuestionRecovery(
         parsed.data,
@@ -248,20 +320,21 @@ export function createCommandApp() {
 
   const changePasswordSchema = z.object({
     previousPassword: z.string().min(1).max(64),
-    newPassword: z.string().min(4).max(64),
+    newPassword: z.string().min(6).max(64),
   });
 
   app.post('/api/auth/change-password', (req: AuthenticatedRequest, res) => {
     const parsed = changePasswordSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
-      res.status(400).json({ error: 'Previous password and new password (4-64 chars) are required.' });
+      res.status(400).json({ error: 'Previous password and new password (6-64 chars) are required.' });
       return;
     }
     try {
       const operator = operatorAuthService.changePassword(
         parsed.data.previousPassword,
         parsed.data.newPassword,
-        req.authToken
+        req.authToken,
+        getClientKey(req)
       );
       missionController.recordSecurityEvent({
         eventType: 'OPERATOR_PASSWORD_CHANGED',
@@ -295,7 +368,8 @@ export function createCommandApp() {
     try {
       const operator = operatorAuthService.changeKillSwitchCode(
         parsed.data.previousCode,
-        parsed.data.newCode
+        parsed.data.newCode,
+        getClientKey(req)
       );
       missionController.recordSecurityEvent({
         eventType: 'KILL_SWITCH_CODE_CHANGED',
@@ -336,10 +410,14 @@ export function createCommandApp() {
       return;
     }
     try {
-      const operator = operatorAuthService.updateRecoverySettings(parsed.data.currentPassword, {
-        recoveryEmail: parsed.data.recoveryEmail,
-        securityQuestions: parsed.data.securityQuestions,
-      });
+      const operator = operatorAuthService.updateRecoverySettings(
+        parsed.data.currentPassword,
+        {
+          recoveryEmail: parsed.data.recoveryEmail,
+          securityQuestions: parsed.data.securityQuestions,
+        },
+        getClientKey(req)
+      );
       missionController.recordSecurityEvent({
         eventType: 'SECURITY_RECOVERY_UPDATED',
         observation: `Operator "${operator.loginId}" updated recovery email and/or security questions.`,

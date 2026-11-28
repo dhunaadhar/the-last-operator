@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, ShieldAlert } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Eye, EyeOff, Lock, ShieldAlert, UserPlus } from 'lucide-react';
 import { api } from '../services/api';
 import type { AuthSessionInfo, RecoveryCompletionResponse } from '../shared/types';
 import { CredentialRecoveryPanel } from './CredentialRecoveryPanel';
@@ -10,13 +10,40 @@ interface LoginPageProps {
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated, sessionNotice }) => {
-  const [view, setView] = useState<'login' | 'recovery'>('login');
+  const [view, setView] = useState<'loading' | 'setup' | 'login' | 'recovery'>('loading');
+
+  // Login form state
   const [loginId, setLoginId] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+
+  // First-Run Operator Setup state (used only when no env/persisted credentials exist yet)
+  const [setupLoginId, setSetupLoginId] = useState('');
+  const [setupPassword, setSetupPassword] = useState('');
+  const [setupConfirmPassword, setSetupConfirmPassword] = useState('');
+  const [setupKillCode, setSetupKillCode] = useState('');
+  const [setupRecoveryEmail, setSetupRecoveryEmail] = useState('');
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoBanner, setInfoBanner] = useState<string | null>(sessionNotice ?? null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getAuthStatus()
+      .then((status) => {
+        if (!active) return;
+        setView(status.needsSetup ? 'setup' : 'login');
+      })
+      .catch(() => {
+        if (!active) return;
+        setView('login');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,6 +55,44 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated, sessionNo
       onAuthenticated(session);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Authorization failed.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setInfoBanner(null);
+
+    if (setupLoginId.trim().length < 2) {
+      setError('Operator Login ID must be at least 2 characters.');
+      return;
+    }
+    if (setupPassword.length < 6) {
+      setError('Operator Password must be at least 6 characters.');
+      return;
+    }
+    if (setupPassword !== setupConfirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
+    if (setupKillCode.trim().length < 4) {
+      setError('Kill Switch Authorization Code must be at least 4 characters.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const session = await api.claimInitialSetup({
+        loginId: setupLoginId.trim(),
+        password: setupPassword,
+        killSwitchCode: setupKillCode.trim(),
+        recoveryEmail: setupRecoveryEmail.trim() || undefined,
+      });
+      onAuthenticated(session);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to complete initial setup.');
     } finally {
       setSubmitting(false);
     }
@@ -88,9 +153,137 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onAuthenticated, sessionNo
           </div>
         </div>
 
-        {/* Right: Sign-In Form or Dual-Method Recovery Panel */}
+        {/* Right: First-Run Setup, Sign-In Form, or Login Recovery Panel */}
         <div className="lg:col-span-7 p-8 flex flex-col justify-center">
-          {view === 'login' ? (
+          {view === 'loading' ? (
+            <div className="py-12 text-center text-xs font-mono text-slate-400">
+              Checking Command Center authorization posture...
+            </div>
+          ) : view === 'setup' ? (
+            <div className="space-y-4">
+              <div>
+                <div className="flex items-center gap-2 text-slate-300">
+                  <UserPlus className="w-4 h-4 text-cyan-400" />
+                  <h2 className="text-base font-semibold text-white">First-Run Operator Setup</h2>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  No hardcoded credentials are shipped. Claim initial operator credentials and a
+                  Kill Switch code now (this setup locks permanently once claimed).
+                </p>
+              </div>
+
+              {error && (
+                <div className="p-3 bg-red-950/70 border border-red-700/70 text-xs text-red-200 flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSetupSubmit} className="space-y-3">
+                <div>
+                  <label
+                    htmlFor="setup-login-id"
+                    className="block text-xs font-medium text-slate-300 mb-1"
+                  >
+                    Operator Login ID
+                  </label>
+                  <input
+                    id="setup-login-id"
+                    type="text"
+                    required
+                    value={setupLoginId}
+                    onChange={(e) => setSetupLoginId(e.target.value)}
+                    placeholder="Choose your Login ID (e.g. commander)"
+                    className="w-full px-3.5 py-2 text-sm bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="setup-password"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Password (min 6 chars)
+                    </label>
+                    <input
+                      id="setup-password"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={setupPassword}
+                      onChange={(e) => setSetupPassword(e.target.value)}
+                      placeholder="Set operator password"
+                      className="w-full px-3.5 py-2 text-sm bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="setup-confirm-password"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Confirm Password
+                    </label>
+                    <input
+                      id="setup-confirm-password"
+                      type="password"
+                      required
+                      minLength={6}
+                      value={setupConfirmPassword}
+                      onChange={(e) => setSetupConfirmPassword(e.target.value)}
+                      placeholder="Confirm password"
+                      className="w-full px-3.5 py-2 text-sm bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="setup-kill-code"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Kill Switch Code (min 4 chars)
+                    </label>
+                    <input
+                      id="setup-kill-code"
+                      type="password"
+                      required
+                      minLength={4}
+                      value={setupKillCode}
+                      onChange={(e) => setSetupKillCode(e.target.value)}
+                      placeholder="Code to engage/reset stop"
+                      className="w-full px-3.5 py-2 text-sm font-mono bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="setup-recovery-email"
+                      className="block text-xs font-medium text-slate-300 mb-1"
+                    >
+                      Recovery Email (optional)
+                    </label>
+                    <input
+                      id="setup-recovery-email"
+                      type="email"
+                      value={setupRecoveryEmail}
+                      onChange={(e) => setSetupRecoveryEmail(e.target.value)}
+                      placeholder="operator@domain.com"
+                      className="w-full px-3.5 py-2 text-sm bg-[#090B10] border border-[#242C3D] text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-2.5 px-4 text-xs font-semibold tracking-wide bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {submitting ? 'Initializing Credentials...' : 'Initialize & Enter Command Center'}
+                </button>
+              </form>
+            </div>
+          ) : view === 'login' ? (
             <div className="space-y-5">
               <div>
                 <div className="flex items-center gap-2 text-slate-300">

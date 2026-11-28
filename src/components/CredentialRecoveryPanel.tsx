@@ -120,8 +120,8 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
       return null;
     }
     if (newSecret.length > 0) {
-      if (newSecret.length < 4) {
-        return 'New password must be at least 4 characters.';
+      if (newSecret.length < 6) {
+        return 'New password must be at least 6 characters.';
       }
       if (newSecret !== confirmSecret) {
         return 'New passwords do not match.';
@@ -327,14 +327,15 @@ export const CredentialRecoveryPanel: React.FC<CredentialRecoveryPanelProps> = (
               />
               {options && (
                 <p className="text-[11px] text-slate-400 mt-1 font-mono">
-                  Registered email on file: {options.maskedRecoveryEmail}
-                  {options.smtpConfigured ? ' · Live SMTP active' : ' · Testing inbox preview'}
+                  {options.emailRecoveryConfigured
+                    ? `Registered email: ${options.maskedRecoveryEmail}${options.smtpConfigured ? ' · Live SMTP active' : ' · Configure SMTP in Secrets for email delivery'}`
+                    : 'No recovery email configured yet. Set one in Security Settings or use Security Question recovery.'}
                 </p>
               )}
             </div>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !options?.emailRecoveryConfigured}
               className="w-full py-2 px-4 text-xs font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer"
             >
               {submitting ? 'Sending Verification Code...' : 'Send 6-Digit Verification Code'}

@@ -197,6 +197,7 @@ export function buildDeterministicPlan(
     reservedUnitIds?: Set<string>;
     skipIncidentIds?: Set<string>;
     blockedActionKeys?: Set<string>;
+    dryRun?: boolean;
   } = {}
 ): {
   actions: PlanAction[];
@@ -209,6 +210,7 @@ export function buildDeterministicPlan(
   const reservedUnitIds = new Set<string>(options.reservedUnitIds ?? []);
   const skipIncidentIds = options.skipIncidentIds ?? new Set<string>();
   const blockedActionKeys = options.blockedActionKeys ?? new Set<string>();
+  const dryRun = Boolean(options.dryRun);
   const deferredIncidents: string[] = [];
   const directives = state.directives.filter((d) => d.active);
   const avoidRisky = directives.some((d) => d.parsedIntent === 'avoid_risky_routes');
@@ -265,8 +267,10 @@ export function buildDeterministicPlan(
 
     // Retry budget enforcement (anti-looping)
     if (inc.retryCount >= MAX_INCIDENT_RETRIES && inc.feasibilityScore <= 15) {
-      inc.status = 'failed';
-      inc.failureReason = `Exhausted retry budget (${inc.retryCount}/${MAX_INCIDENT_RETRIES}) with no feasible safe corridor or unit.`;
+      if (!dryRun) {
+        inc.status = 'failed';
+        inc.failureReason = `Exhausted retry budget (${inc.retryCount}/${MAX_INCIDENT_RETRIES}) with no feasible safe corridor or unit.`;
+      }
       deferredIncidents.push(`${inc.title} (infeasible after ${inc.retryCount} retries)`);
       continue;
     }
@@ -289,21 +293,27 @@ export function buildDeterministicPlan(
       inc.severity < 72 &&
       inc.infrastructureCriticality < 80
     ) {
-      inc.status = 'deferred';
+      if (!dryRun) {
+        inc.status = 'deferred';
+      }
       deferredIncidents.push(inc.title);
       continue;
     }
 
     // Explicit resource availability check (never pretend impossible objectives can run)
     if ((inc.requiredResources.medicalSupplies ?? 0) > state.resources.medicalSupplies) {
-      inc.status = 'deferred';
-      inc.failureReason = `Insufficient medical supplies (need ${inc.requiredResources.medicalSupplies}, have ${state.resources.medicalSupplies}).`;
+      if (!dryRun) {
+        inc.status = 'deferred';
+        inc.failureReason = `Insufficient medical supplies (need ${inc.requiredResources.medicalSupplies}, have ${state.resources.medicalSupplies}).`;
+      }
       deferredIncidents.push(`${inc.title} (insufficient medical supplies)`);
       continue;
     }
     if ((inc.requiredResources.engineeringCapacity ?? 0) > state.resources.engineeringCapacity) {
-      inc.status = 'deferred';
-      inc.failureReason = `Insufficient engineering capacity (need ${inc.requiredResources.engineeringCapacity}, have ${state.resources.engineeringCapacity}).`;
+      if (!dryRun) {
+        inc.status = 'deferred';
+        inc.failureReason = `Insufficient engineering capacity (need ${inc.requiredResources.engineeringCapacity}, have ${state.resources.engineeringCapacity}).`;
+      }
       deferredIncidents.push(`${inc.title} (insufficient engineering capacity)`);
       continue;
     }
@@ -470,32 +480,34 @@ export function buildDeterministicPlan(
         if (path.reachable && state.resources.engineeringCapacity >= 15) {
           reservedUnitIds.add(eng.id);
           const clearIncId = `inc_clear_${blockedAdjacent.id}_${state.tick}`;
-          state.incidents[clearIncId] = {
-            id: clearIncId,
-            title: `Clear ${blockedAdjacent.label}`,
-            description: `Clear debris blocking ${blockedAdjacent.label} to restore access to ${state.districts[inc.districtId].name}.`,
-            type: 'route_clearance',
-            districtId: approachDist,
-            targetRouteId: blockedAdjacent.id,
-            severity: 82,
-            affectedCivilians: 0,
-            civiliansProtected: 0,
-            timeSensitivity: 84,
-            deadlineTick: state.tick + 25,
-            infrastructureCriticality: 85,
-            requiredUnitTypes: ['engineering'],
-            requiredResources: { fuel: path.totalFuelCost, engineeringCapacity: 15 },
-            status: 'active',
-            assignedUnitId: null,
-            workTotal: 3,
-            workRemaining: 3,
-            dependencies: [],
-            priorityScore: 90,
-            feasibilityScore: 85,
-            retryCount: 0,
-            cooldownUntilTick: 0,
-            createdAtTick: state.tick,
-          };
+          if (!dryRun) {
+            state.incidents[clearIncId] = {
+              id: clearIncId,
+              title: `Clear ${blockedAdjacent.label}`,
+              description: `Clear debris blocking ${blockedAdjacent.label} to restore access to ${state.districts[inc.districtId].name}.`,
+              type: 'route_clearance',
+              districtId: approachDist,
+              targetRouteId: blockedAdjacent.id,
+              severity: 82,
+              affectedCivilians: 0,
+              civiliansProtected: 0,
+              timeSensitivity: 84,
+              deadlineTick: state.tick + 25,
+              infrastructureCriticality: 85,
+              requiredUnitTypes: ['engineering'],
+              requiredResources: { fuel: path.totalFuelCost, engineeringCapacity: 15 },
+              status: 'active',
+              assignedUnitId: null,
+              workTotal: 3,
+              workRemaining: 3,
+              dependencies: [],
+              priorityScore: 90,
+              feasibilityScore: 85,
+              retryCount: 0,
+              cooldownUntilTick: 0,
+              createdAtTick: state.tick,
+            };
+          }
           actions.push({
             id: `act-clear-${blockedAdjacent.id}-${state.tick}`,
             tool: 'clear_route',
@@ -563,8 +575,11 @@ export function buildHybridPlan(
     if (count >= 2) blockedActionKeys.add(k);
   }
 
-  // Baseline deterministic reference plan (computed WITHOUT side-effects for comparison)
-  const deterministicBaseline = buildDeterministicPlan(state, { blockedActionKeys });
+  // Baseline deterministic reference plan (truly side-effect-free when AI decision is present)
+  const deterministicBaseline = buildDeterministicPlan(state, {
+    blockedActionKeys,
+    dryRun: Boolean(aiDecision),
+  });
 
   if (!aiDecision) {
     // Pure deterministic fallback path

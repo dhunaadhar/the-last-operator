@@ -1,16 +1,20 @@
-# TEST_REPORT.md — Automated Verification & Stress-Test Report
+# TEST_REPORT.md — Automated Verification & Adversarial Stress-Test Report
 
-All results below were generated from actual command execution in this workspace.
+All results below were generated from actual command execution in this workspace. No credentials, recovery emails, or secrets are included in public test documentation.
+
+> **Evaluation Scope Distinction**: Section 2 documents the **24-Case Adversarial Robustness Stress Suite**, which intentionally triggers catastrophic failures, impossible missions, and mid-action Kill Switch halts to verify safety invariants and honest failure termination. For head-to-head mission performance against a greedy baseline on identical Unknown Crisis seeds, see [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md).
 
 ---
 
-## 1. Build, Type-Check & Unit/Integration Suite
+## 1. Build, Type-Check, Dependency & Automated Test Suite
 
 | Check | Command | Result |
 | --- | --- | --- |
+| **Dependency Lockfile Check** | `bun install --frozen-lockfile` | **PASS (199 installs verified, 0 changes)** |
+| **Dependency Security Audit** | `bun audit` | **PASS (0 vulnerabilities across 280 packages)** |
 | **TypeScript Type-Check** | `npm run lint` (`tsc --noEmit`) | **PASS (0 errors)** |
-| **Production Build** | `npm run build` | **PASS** |
-| **Automated Vitest Suite** | `npm test` (`vitest run`) | **PASS — 8/8 files, 34/34 tests passed (8.19s)** |
+| **Production Build** | `npm run build` (`vite build`) | **PASS (clean `dist/` bundle)** |
+| **Automated Vitest Suite** | `npm test` (`vitest run`) | **PASS — 8/8 files, 35/35 tests passed** |
 
 ### Vitest Suite Breakdown
 
@@ -19,7 +23,7 @@ All results below were generated from actual command execution in this workspace
 | `tests/simulation.test.ts` | 5/5 | Vesper 10-district/15-corridor graph, shortest-path safety, fuel/supply accounting, disruptions |
 | `tests/agent.test.ts` | 5/5 | OODA orchestration, priority ranking, recon verification, autonomous replanning, mission completion |
 | `tests/safety.test.ts` | 7/7 | Policy gateway enforcement, kill switch immutability, SHA-256 audit chain integrity, high-risk approval gate, schema rejection |
-| `tests/auth_and_kill_switch_auth.test.ts` | 5/5 | Operator Bearer auth enforcement (`alias` / `1234`), code-only Kill Switch authorization (`1234`) for BOTH engage & reset, previous-password/code rotation, Method 1 email OTP recovery (`harrypotterweasley41@gmail.com`), Method 2 selectable question bank & single-question verification |
+| `tests/auth_and_kill_switch_auth.test.ts` | 6/6 | First-Run Setup claim & permanent lock, Bearer auth enforcement, code-only Kill Switch engage/reset authorization, previous-secret rotation, server-side `401` block on unauthenticated Kill Switch recovery, synthetic-fixture email OTP & single-question recovery |
 | `tests/demo_plan_collapses.test.ts` | 1/1 | End-to-end "The Plan Collapses" cascading recovery and verified completion |
 | `tests/ai_integration.test.ts` | 4/4 | AI priority/action authority, AI preferred alternative routing, hallucination/blocked-route rejection + feedback adaptation, timeout & malformed JSON fallback |
 | `tests/unknown_crisis.test.ts` | 3/3 | Seed reproducibility, strict hidden-event isolation (`WeakMap`), dynamic event mutation & autonomous replanning |
@@ -29,13 +33,13 @@ All results below were generated from actual command execution in this workspace
 
 ## 2. Executed 24-Case Adversarial Robustness Stress Suite
 
-Executed live via `runRobustnessStressSuite()` (`256 ms` total runtime):
+Executed live via `runRobustnessStressSuite()` (`336 ms` runtime):
 
 - **Cases Passed**: **24 / 24 (100%)**
 - **Recovery Success Rate**: **100%**
 - **Action Failure Rate**: **2.7%**
 - **Invalid / Hallucinated Actions Blocked by Gateway**: **5**
-- **Kill Switch Mid-Action Verification**: **PASS (0 post-halt dispatches)**
+- **Kill Switch Mid-Action Verification**: **PASS (`0` post-halt dispatches)**
 - **AI Fallback Triggered Cleanly**: **8.3% of suite (2 dedicated AI failure cases)**
 - **Mean Mission Score (across all 24 cases incl. impossible & halted cases)**: **63.9 / 100** (`72 / 128` objectives verified; several adversarial cases intentionally enforce safe halting without fake completion)
 

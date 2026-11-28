@@ -80,8 +80,8 @@ export const SecuritySettingsModal: React.FC<SecuritySettingsModalProps> = ({
     e.preventDefault();
     setError(null);
     setSuccess(null);
-    if (newPassword.length < 4) {
-      setError('New password must be at least 4 characters.');
+    if (newPassword.length < 6) {
+      setError('New password must be at least 6 characters.');
       return;
     }
     if (newPassword !== confirmPassword) {

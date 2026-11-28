@@ -2,60 +2,20 @@
 
 > **WHEN THE PLAN FAILS, THE MISSION DOESN'T.**
 
-**Live Published App:** [https://the-last-operator.ai.studio](https://the-last-operator.ai.studio)
+**THE LAST OPERATOR** is an autonomous crisis-response agent operating inside the simulated coastal city of **Vesper** (10 districts, 15 corridors, 5 specialized response units, depleting reserves, and cascading disruptions). Unlike passive LLM wrappers, it pairs **Gemini strategic planning** with a **Deterministic Policy Gateway**, evidence-based outcome verification, strict hidden-event isolation (`WeakMap`), tamper-evident SHA-256 auditing, and a code-authorized Emergency Kill Switch.
 
-**THE LAST OPERATOR** is an autonomous crisis-response simulation agent built for the **Agentware 72-Hour Hackathon (Hackathon Raptors)**. It operates inside the simulated coastal city of **Vesper** (10 districts, 15 corridors, 5 specialized response units, depleting reserves, and cascading disruptions), combining **Gemini AI strategic decision-making** with a **Deterministic Policy Gateway**, evidence-based outcome verification, tamper-evident SHA-256 auditing, and an absolute Emergency Kill Switch.
+**Live Preview URL:** [https://the-last-operator.ai.studio](https://the-last-operator.ai.studio) *(verified HTTP 200; note that judges running locally can also operate the full demo without a Gemini API key via the built-in deterministic engine).*
+
+![THE LAST OPERATOR — Command Center](docs/screenshots/01-command-center.png)
 
 ---
 
-## Key Capabilities
+## What Makes the Autonomy Real
 
-### 1. Hybrid AI Strategic Autonomy + Deterministic Policy Gateway
-Gemini (`gemini-4-hydrogen`) is no longer a passive commentator — it receives a structured world observation snapshot and proposes concrete operational decisions (`AIStrategicDecision` JSON schema): priority overrides, unit assignments, preferred/avoided corridors, objective deferrals, trade-offs, and fallback plans.
-
-Every AI proposal passes through the **Deterministic Policy Gateway**:
-- **Entity Grounding**: Rejects any hallucinated unit, incident, route, or district ID.
-- **Safety & Feasibility Verification**: Enforces unit capability matching, resource reserves, blocked/flooded/unverified corridor restrictions, and dependency ordering.
-- **Rejection-Feedback Adaptation Loop**: When the Policy Gateway rejects an unsafe or infeasible AI proposal (e.g., driving onto an unverified or blocked route), the rejection reason feeds immediately into safe adaptation (deploying Aerial Recon Echo, computing a safe detour corridor, or substituting a capable idle unit).
-- **Honest Attribution & Fallback**: Every decision trace in the UI and audit log is explicitly attributed (`GEMINI AI`, `ADAPTED`, or `DETERMINISTIC`). On API timeout, rate limit, missing key, or invalid JSON, the agent transparently logs `AI_FALLBACK_TRIGGERED` and continues safely via the deterministic engine.
-
-### 2. Mission & Evaluation Modes
-- **Operation: Blackout** — Default 5-emergency blackout crisis with degrading North Hospital backup power, blocked corridors, and expanding Riverside flooding.
-- **The Plan Collapses** — Live demonstration scenario featuring cascading road collapse, ICU power crisis, and conflicting route intelligence requiring live recovery and replanning.
-- **Unknown Crisis Mode** — Seeded procedural crisis generator (`standard`, `severe`, `extreme` difficulties, 13 dynamic event types, simultaneous events) with **strict information isolation**: future events are stored in a private `WeakMap` inaccessible to the agent observation engine, planner, or serialized `WorldState`.
-- **Comparative Benchmark Dashboard** — Evaluates **THE LAST OPERATOR** head-to-head against a competent greedy baseline agent across 1, 5, 10, 25, or 50 identical cloned Unknown Crisis seeds with isolated state and honest win/loss/tie reporting.
-- **Automated 24-Case Stress-Test Suite** — Runs 18 adversarial edge cases (blocked routes, conflicting intel, disabled units, depleted reserves, impossible missions, mid-action kill switch, hallucinated AI proposals, timeouts, malformed JSON, unsafe directives, plan oscillation, tight clocks) plus 6 seeded variation sweeps.
-
-### 3. Verified Quantitative Results (Executed, Non-Fabricated)
-Across **75 isolated twin Unknown Crisis runs** (25 seeds each at `standard`, `severe`, and `extreme` difficulty; see [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md)):
-
-| Difficulty (25 Seeds Each) | Operator Score | Baseline Score | Operator Success Rate | Baseline Success Rate | Record (W/L/T) |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| **Standard** (`seed 202601+`) | **94.9** | 92.5 | **96.0%** | 80.0% | 7W / 0L / 18T |
-| **Severe** (`seed 302601+`) | **90.2** | 87.0 | **64.0%** | 44.0% | 10W / 2L / 13T |
-| **Extreme** (`seed 402601+`) | **85.4** | 80.6 | **52.0%** | 24.0% | 13W / 3L / 9T |
-
-Automated Verification Suite (see [`TEST_REPORT.md`](./TEST_REPORT.md)):
-- **Vitest Suite**: **8/8 test files passed, 34/34 tests passed** (`npm test`)
-- **Robustness Stress Suite**: **24/24 cases passed (100%)**, 100% recovery success rate, Kill Switch verified (`0` post-halt operations)
-- **TypeScript & Build**: `npm run lint` (`tsc --noEmit`) **0 errors**, `npm run build` **clean**
-
-### 4. Operator Authorization, Kill Switch Code & Dual-Method Recovery
-- **Command Authorization Gate (`LoginPage`)**: All operational API routes and live SSE telemetry streams require a verified `Authorization: Bearer` session token (held strictly in memory; passwords hashed server-side via salted `scrypt`).
-- **Code-Only Kill Switch Authorization (`KillSwitchResetModal`)**: Both **engaging** `EMERGENCY STOP` (`POST /api/mission/emergency-stop`) and performing **Authorized Human Reset** (`POST /api/mission/reset`) require entering the **Kill Switch Authorization Code** (code only; testing default: `1234`). Unauthorized attempts are blocked (`403`) and logged in the SHA-256 audit chain.
-- **Authorized Credential Rotation (`SecuritySettingsModal`)**: Signed-in personnel can change their Login Password (by verifying the **previous password**), change the Kill Switch Authorization Code (by verifying the **previous code**), update the recovery email, and choose 1–3 personal security questions from the selectable question bank (or write custom questions).
-- **Dual-Method Recovery (Login ID/Password & Kill Switch Code)**:
-  1. **Associated Email Verification**: Single-use hashed 6-digit OTP sent via `nodemailer` SMTP when `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS` are configured (e.g., `smtp.gmail.com` port `587` with a Gmail App Password), or testing inbox preview when SMTP is unset. Testing email: `harrypotterweasley41@gmail.com`.
-  2. **Operator-Chosen Security Question**: Operators choose their own questions and answers inside **Security → Recovery & Questions** from a selectable bank of 8 standard questions (or custom). During recovery, the user selects **one question at a time** from a dropdown (never all questions at once).
-
-| Testing Default Setting | Value | Environment Override |
-| --- | --- | --- |
-| **Login ID** | `alias` | `OPERATOR_LOGIN_ID` |
-| **Login Password** | `1234` | `OPERATOR_PASSWORD` |
-| **Kill Switch Authorization Code (Engage & Reset)** | `1234` | `OPERATOR_KILL_SWITCH_CODE` |
-| **Associated Recovery Email** | `harrypotterweasley41@gmail.com` | `OPERATOR_RECOVERY_EMAIL` |
-| **Security Questions** | Operator-chosen in **Security → Recovery & Questions** (none pre-seeded unless env vars set) | `OPERATOR_SEC_Q1..3` / `OPERATOR_SEC_A1..3` |
-| **Optional Live Email SMTP** | Recommended: `smtp.gmail.com` (port `587`, Gmail App Password) or Resend/Brevo | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` |
+- **AI Proposals Affect Executable Plans — Never Bypass Safety**: When `GEMINI_API_KEY` is configured, Gemini (`gemini-4-hydrogen`) receives a structured observation snapshot (`buildWorldObservation`) and outputs concrete `AIStrategicDecision` JSON proposals (priority overrides, unit assignments, preferred/avoided corridors, deferrals, and fallback plans). Every proposal is grounded against live world entities and validated by the **Deterministic Policy Gateway** (`src/backend/policy/guardrails.ts`).
+- **Rejection-Feedback Adaptation**: When the gateway blocks an unsafe or hallucinated AI proposal (e.g., routing a ground unit onto a blocked or unverified corridor), the rejection reason feeds immediately into `attemptRejectionAdaptation()` to deploy Aerial Recon Echo, compute a safe detour, or substitute a capable idle unit.
+- **Honest Attribution & Zero-API Demo Reliability**: Every action is attributed (`GEMINI AI`, `ADAPTED`, or `DETERMINISTIC`). Without an API key—or on timeout, rate limit, or malformed JSON—the agent transparently logs `AI_FALLBACK_TRIGGERED` and executes reliably via the deterministic planner.
+- **Unknown Crisis Information Isolation**: Seeded procedural crises (`standard`, `severe`, `extreme`) store future disruptions in a module-private `WeakMap<WorldState, HiddenCrisisSchedule>` excluded from `WorldState`, JSON serialization, SSE frames, and agent observations.
 
 ---
 
@@ -63,27 +23,78 @@ Automated Verification Suite (see [`TEST_REPORT.md`](./TEST_REPORT.md)):
 
 ```bash
 npm install
-# Optional: set GEMINI_API_KEY in your environment for Hybrid Gemini AI mode
-# Optional: override OPERATOR_* and SMTP_* variables from .env.example before production deployment
+# Optional: copy .env.example to .env and configure GEMINI_API_KEY, OPERATOR_*, or SMTP_*
 npm run dev
 ```
 
-Open `http://localhost:3000` and sign in with Login ID `alias` and Password `1234` (testing defaults).
+Open `http://localhost:3000`:
+- **First-Run Operator Setup**: On a fresh instance without `OPERATOR_PASSWORD` configured in the environment, the console displays a one-time **First-Run Operator Setup** screen to create your Login ID, Password (min 6 characters), and Kill Switch Authorization Code, then permanently locks setup.
+- **No Gemini Key Required for Demo**: If `GEMINI_API_KEY` is unset, the top bar displays `ENGINE: Deterministic Fallback (no_key)` and all scenarios, Unknown Crisis seeds, Comparative Benchmarks, and Stress Tests run deterministically.
 
 ### Scripts
 - `npm run dev` — Run Express backend + Vite middleware on port `3000`
-- `npm run build` — Production Vite bundle
-- `npm run lint` — TypeScript strict type-check (`tsc --noEmit`)
-- `npm test` — Run all automated Vitest tests (simulation, agent, safety, auth & kill-switch authorization, AI integration, Unknown Crisis, benchmark, and 24-case stress suite)
+- `npm run build` — Production Vite bundle (`dist/`)
+- `npm run lint` — TypeScript strict check (`tsc --noEmit`)
+- `npm test` — Run all automated Vitest suites (`8 files, 35 tests`)
+
+---
+
+## Evaluation: Comparative Benchmark vs. Adversarial Stress Suite
+
+THE LAST OPERATOR separates **comparative performance benchmarking** from **adversarial robustness stress testing**:
+
+### 1. Comparative Performance Benchmark (75 Twin Unknown Crisis Seeds)
+Evaluates **THE LAST OPERATOR** against a competent greedy baseline on identical deep-cloned Unknown Crisis seeds (`allowAI: false` for deterministic reproducibility; full details in [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md)):
+
+| Difficulty (25 Seeds Each) | Operator Score | Baseline Score | Operator Success | Baseline Success | Invalid Dispatches (Op / Base) | Record (W/L/T) |
+| --- | ---: | ---: | ---: | ---: | :---: | ---: |
+| **Standard** (`seed 202601+`) | **94.9** | 92.5 | **96.0%** | 80.0% | **0** / 195 | 7W / 0L / 18T |
+| **Severe** (`seed 302601+`) | **90.2** | 87.0 | **64.0%** | 44.0% | **0** / 392 | 10W / 2L / 13T |
+| **Extreme** (`seed 402601+`) | **85.4** | 80.6 | **52.0%** | 24.0% | **0** / 733 | 13W / 3L / 9T |
+
+### 2. Adversarial Robustness Stress Suite (24 Edge & Failure Cases)
+Tests **safety invariants and graceful failure** (blocked corridors, disabled units, depleted reserves, impossible missions, mid-action Kill Switch, hallucinated AI proposals, API timeouts, malformed JSON, unsafe directives, plan oscillation, and tight deadlines) — **not** a head-to-head score benchmark (full details in [`TEST_REPORT.md`](./TEST_REPORT.md)):
+- **Vitest Automated Suite (`npm test`)**: **8/8 files passed, 35/35 tests passed**
+- **Robustness Stress Suite**: **24/24 cases passed (100%)**, 100% recovery success rate, `5` invalid/hallucinated actions blocked, Kill Switch verified (`0` post-halt operations)
+- **TypeScript & Build**: `npm run lint` **0 errors**, `npm run build` **clean**
+
+---
+
+## Security & Governance Summary
+
+- **Operator Auth Gate & First-Run Provisioning**: All `/api/*` operational routes and SSE telemetry streams require an in-memory `Authorization: Bearer` token (never stored in `localStorage` or query strings). Passwords, Kill Switch codes, and security answers are hashed server-side with salted `scrypt` (`crypto.timingSafeEqual`) and protected by sliding-window rate limiting.
+- **Code-Only Kill Switch Authorization**: Both engaging `EMERGENCY STOP` and performing **Authorized Human Reset** require a verified Kill Switch Authorization Code; unauthorized attempts return `403` and append to the SHA-256 audit chain.
+- **Authenticated Credential Rotation & Dual-Method Recovery**: Signed-in operators can rotate credentials (requiring previous password/code), configure a recovery email, and select 1–3 personal security questions (verified one at a time). Kill Switch code recovery requires an active authenticated session (`401` if unauthenticated). Email OTP recovery requires live SMTP configuration in production (`503 SMTP_NOT_CONFIGURED` if unset; OTPs are never returned in production responses).
+
+---
+
+## Real Application Screenshots
+
+All screenshots below were captured directly from the running production build (`1440×900`):
+
+| Stage | Screenshot |
+| --- | --- |
+| 1. Command Center | [`docs/screenshots/01-command-center.png`](docs/screenshots/01-command-center.png) |
+| 2. Mission Start | [`docs/screenshots/02-mission-start.png`](docs/screenshots/02-mission-start.png) |
+| 3. Autonomous Planning | [`docs/screenshots/03-autonomous-planning.png`](docs/screenshots/03-autonomous-planning.png) |
+| 4. Action Execution | [`docs/screenshots/04-action-execution.png`](docs/screenshots/04-action-execution.png) |
+| 5. Plan Collapse | [`docs/screenshots/05-plan-collapse.png`](docs/screenshots/05-plan-collapse.png) |
+| 6. Recovery & Detour | [`docs/screenshots/06-recovery.png`](docs/screenshots/06-recovery.png) |
+| 7. Unknown Crisis (`SEVERE`) | [`docs/screenshots/07-unknown-crisis.png`](docs/screenshots/07-unknown-crisis.png) |
+| 8. Comparative Benchmark | [`docs/screenshots/08-benchmark.png`](docs/screenshots/08-benchmark.png) |
+| 9. 24-Case Stress Suite | [`docs/screenshots/09-stress-tests.png`](docs/screenshots/09-stress-tests.png) |
+| 10. Mission Report | [`docs/screenshots/10-mission-report.png`](docs/screenshots/10-mission-report.png) |
+
+![Plan Collapse & Autonomous Recovery](docs/screenshots/06-recovery.png)
 
 ---
 
 ## Documentation Index
 - [`AGENT.md`](./AGENT.md) — Agent cognitive loop, Hybrid AI schema, policy validation, recovery & anti-oscillation mechanics
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — System architecture, information isolation (`WeakMap`), API surface, and UI panels
-- [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md) — Real executed 75-run comparative benchmark results & statistical methodology
-- [`TEST_REPORT.md`](./TEST_REPORT.md) — Real executed Vitest and 24-case adversarial stress-test results
-- [`SAFETY.md`](./SAFETY.md) — Safety invariants, Policy Gateway rules, Emergency Kill Switch, and human approval gate
-- [`THREAT_MODEL.md`](./THREAT_MODEL.md) — Prompt injection, hallucination, loop, resource exhaustion, and failure threat mitigations
-- [`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md) — Step-by-step live hackathon demo script with Demo Resilience (`Next Event`) workflow
-- [`CHANGELOG.md`](./CHANGELOG.md) — Full engineering upgrade log
+- [`ARCHITECTURE.md`](./ARCHITECTURE.md) — System architecture, `WeakMap` hidden-event isolation, API surface, and security model
+- [`BENCHMARK_REPORT.md`](./BENCHMARK_REPORT.md) — Executed 75-seed comparative benchmark results & statistical methodology
+- [`TEST_REPORT.md`](./TEST_REPORT.md) — Executed Vitest (`35/35`) and 24-case adversarial robustness stress-test ledger
+- [`SAFETY.md`](./SAFETY.md) — Safety invariants, Policy Gateway rules, Kill Switch, and operator authentication
+- [`THREAT_MODEL.md`](./THREAT_MODEL.md) — Prompt injection, hallucination, oscillation, resource exhaustion, and auth threat mitigations
+- [`DEMO_SCRIPT.md`](./DEMO_SCRIPT.md) — Step-by-step live demo walkthrough with `Next Event` pacing
+- [`CHANGELOG.md`](./CHANGELOG.md) — Release & security hardening history
