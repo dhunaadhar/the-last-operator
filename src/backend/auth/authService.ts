@@ -165,19 +165,45 @@ interface ResolvedSmtpConfig {
   from: string;
 }
 
+function stripWrappingQuotes(value: string): string {
+  const trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function normalizeSmtpPassword(host: string, rawPass: string): string {
+  const unquoted = stripWrappingQuotes(rawPass);
+  const lowerHost = host.toLowerCase();
+  // Google displays 16-character App Passwords in four 4-letter groups separated by spaces
+  // (e.g. "abcd efgh ijkl mnop"); strip internal spaces for Gmail SMTP hosts.
+  if (
+    (lowerHost === 'smtp.gmail.com' || lowerHost === 'smtp.googlemail.com') &&
+    /^[a-z0-9]{4}(?:\s+[a-z0-9]{4}){3}$/i.test(unquoted)
+  ) {
+    return unquoted.replace(/\s+/g, '');
+  }
+  return unquoted;
+}
+
 function resolveSmtpConfig(): ResolvedSmtpConfig {
-  const rawHost = process.env.SMTP_HOST?.trim() ?? '';
+  const rawHost = stripWrappingQuotes(process.env.SMTP_HOST ?? '');
   const host = rawHost
     .replace(/^(?:smtps?|https?):\/\//i, '')
     .replace(/\/.*$/, '')
     .trim();
-  const user = process.env.SMTP_USER?.trim() ?? '';
-  const pass = process.env.SMTP_PASS?.trim() ?? '';
-  const rawPort = process.env.SMTP_PORT?.trim();
+  const user = stripWrappingQuotes(process.env.SMTP_USER ?? '');
+  const pass = normalizeSmtpPassword(host, process.env.SMTP_PASS ?? '');
+  const rawPort = stripWrappingQuotes(process.env.SMTP_PORT ?? '');
   const parsedPort = rawPort ? Number(rawPort) : 587;
   const portValid = Number.isInteger(parsedPort) && parsedPort >= 1 && parsedPort <= 65535;
   const port = portValid ? parsedPort : 587;
-  const rawSecure = process.env.SMTP_SECURE?.trim().toLowerCase();
+  const rawSecure = stripWrappingQuotes(process.env.SMTP_SECURE ?? '').toLowerCase();
   const secure =
     rawSecure === 'true' || rawSecure === '1'
       ? true
@@ -185,7 +211,10 @@ function resolveSmtpConfig(): ResolvedSmtpConfig {
         ? false
         : port === 465;
   const requireTLS = !secure && port === 587;
-  const from = process.env.SMTP_FROM?.trim() || user || 'no-reply@the-last-operator.local';
+  const from =
+    stripWrappingQuotes(process.env.SMTP_FROM ?? '') ||
+    user ||
+    'no-reply@the-last-operator.local';
 
   return {
     configured: Boolean(host && user && pass && portValid),
@@ -983,7 +1012,7 @@ export class OperatorAuthService {
           throw err;
         }
         const smtpErr = err as { code?: string; responseCode?: number; command?: string };
-        console.error('[AuthService] SMTP delivery failed', {
+        console.warn('[AuthService] SMTP delivery failed', {
           code: smtpErr?.code ?? 'UNKNOWN',
           responseCode: smtpErr?.responseCode ?? null,
           command: smtpErr?.command ?? null,
@@ -998,7 +1027,7 @@ export class OperatorAuthService {
         }
         if (code === 'EAUTH' || smtpErr?.responseCode === 535) {
           throw new AuthError(
-            'SMTP authentication failed. Verify SMTP_USER and SMTP_PASS (use an App Password for Gmail) or use Security Question recovery.',
+            'SMTP login was rejected by the mail server (535). For Gmail, set SMTP_USER to your full Gmail address and SMTP_PASS to a 16-character Google App Password (not your regular account password), or use Security Question recovery.',
             502,
             'SMTP_AUTH_FAILED'
           );

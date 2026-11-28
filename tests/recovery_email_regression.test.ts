@@ -1,7 +1,11 @@
 import http from 'http';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createCommandApp } from '../server';
-import { maskEmailAddress, operatorAuthService } from '../src/backend/auth/authService';
+import {
+  maskEmailAddress,
+  normalizeSmtpPassword,
+  operatorAuthService,
+} from '../src/backend/auth/authService';
 import { missionController } from '../src/backend/controller';
 import { ApiRequestError, handleResponse } from '../src/services/api';
 
@@ -313,5 +317,10 @@ describe('Recovery Email End-to-End, JSON API Guarantees & Non-JSON Client Resil
     expect(maskEmailAddress('alex@example.com')).toBe('a***x@example.com');
     expect(maskEmailAddress('commander@example.com')).toBe('co***er@example.com');
     expect(maskEmailAddress('')).toBe('Not configured');
+
+    // Gmail 16-char App Password spacing & accidental surrounding quote normalization
+    expect(normalizeSmtpPassword('smtp.gmail.com', 'abcd efgh ijkl mnop')).toBe('abcdefghijklmnop');
+    expect(normalizeSmtpPassword('smtp.gmail.com', '"abcd efgh ijkl mnop"')).toBe('abcdefghijklmnop');
+    expect(normalizeSmtpPassword('smtp.example.com', '"pass with spaces"')).toBe('pass with spaces');
   });
 });
