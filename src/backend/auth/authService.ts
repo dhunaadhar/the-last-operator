@@ -166,7 +166,7 @@ interface ResolvedSmtpConfig {
 }
 
 function stripWrappingQuotes(value: string): string {
-  const trimmed = value.trim();
+  const trimmed = value.replace(/[\u200B-\u200D\uFEFF\r\n]/g, '').trim();
   if (
     trimmed.length >= 2 &&
     ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
@@ -181,12 +181,12 @@ export function normalizeSmtpPassword(host: string, rawPass: string): string {
   const unquoted = stripWrappingQuotes(rawPass);
   const lowerHost = host.toLowerCase();
   // Google displays 16-character App Passwords in four 4-letter groups separated by spaces
-  // (e.g. "abcd efgh ijkl mnop"); strip internal spaces for Gmail SMTP hosts.
+  // (e.g. "abcd efgh ijkl mnop"); strip internal spaces/hyphens for Gmail SMTP hosts.
   if (
     (lowerHost === 'smtp.gmail.com' || lowerHost === 'smtp.googlemail.com') &&
-    /^[a-z0-9]{4}(?:\s+[a-z0-9]{4}){3}$/i.test(unquoted)
+    /^[a-z0-9]{4}(?:[\s\u00A0-]+?[a-z0-9]{4}){3}$/i.test(unquoted)
   ) {
-    return unquoted.replace(/\s+/g, '');
+    return unquoted.replace(/[\s\u00A0-]+/g, '');
   }
   return unquoted;
 }
@@ -1012,7 +1012,7 @@ export class OperatorAuthService {
           throw err;
         }
         const smtpErr = err as { code?: string; responseCode?: number; command?: string };
-        console.warn('[AuthService] SMTP delivery failed', {
+        console.info('[AuthService] SMTP delivery rejected by upstream server', {
           code: smtpErr?.code ?? 'UNKNOWN',
           responseCode: smtpErr?.responseCode ?? null,
           command: smtpErr?.command ?? null,
